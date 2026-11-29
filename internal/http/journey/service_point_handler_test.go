@@ -30,8 +30,8 @@ func (visibleRoomDB) GetServicePoint(_ context.Context, sp model.MstServicePoint
 	return nil, errors.Wrap(constant.ErrorNoAffectedRow, "hidden")
 }
 
-func (visibleRoomDB) ListJourneyPointIDs(context.Context, []int64) (map[int64][]int64, error) {
-	return map[int64][]int64{}, nil
+func (visibleRoomDB) ListJourneyPointIDs(context.Context, []int64) (map[int64][]string, error) {
+	return map[int64][]string{}, nil
 }
 
 func getRoom(id string) *httptest.ResponseRecorder {

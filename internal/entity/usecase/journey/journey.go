@@ -20,8 +20,9 @@ type JourneyUC interface {
 
 	GetServicePoint(ctx context.Context, servicePointID int64) (servicePoint *model.Room, err error)
 	GetRoomJourneyPoints(ctx context.Context, roomID int64) (points model.RoomJourneyPoints, err error)
-	ReplaceLinks(ctx context.Context, side model.LinkKind, subjectID int64, targets []int64) (ids []int64, err error)
-	GetColumnRooms(ctx context.Context, columnID int64) (rooms model.JourneyPointRooms, err error)
+	ReplaceRoomLinks(ctx context.Context, roomID int64, columnShortIDs []string) (shortIDs []string, err error)
+	ReplaceColumnLinks(ctx context.Context, columnShortID string, roomIDs []int64) (ids []int64, err error)
+	GetColumnRooms(ctx context.Context, columnShortID string) (rooms model.JourneyPointRooms, err error)
 	ListServicePoints(ctx context.Context, params model.GetServicePointParams) (servicePoints []model.Room, err error)
 	InsertNewServicePoint(ctx context.Context, req model.CreateRoomRequest) (room *model.Room, err error)
 	UpdateServicePoint(ctx context.Context, id int64, req model.RenameRoomRequest) (room *model.Room, err error)

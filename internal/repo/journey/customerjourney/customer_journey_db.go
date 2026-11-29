@@ -284,7 +284,7 @@ func (c *UserJourneyDB) ListServicePoints(ctx context.Context, params model.GetS
 }
 
 // ListJourneyPointIDs trusts roomIDs to come from a clinic-scoped list or get.
-func (c *UserJourneyDB) ListJourneyPointIDs(ctx context.Context, roomIDs []int64) (resp map[int64][]int64, err error) {
+func (c *UserJourneyDB) ListJourneyPointIDs(ctx context.Context, roomIDs []int64) (resp map[int64][]string, err error) {
 	return c.JourneyDB.ListJourneyPointIDs(ctx, roomIDs)
 }
 
@@ -325,6 +325,11 @@ func (c *UserJourneyDB) DetachRoomLinks(ctx context.Context, clinicID, roomID in
 }
 
 func (c *UserJourneyDB) ReplaceLinks(ctx context.Context, set model.LinkSet) error {
+	clinic, err := roomClinicID(ctx)
+	if err != nil {
+		return err
+	}
+	set.Clinic = clinic
 	return c.JourneyDB.ReplaceLinks(ctx, set)
 }
 

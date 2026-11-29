@@ -113,7 +113,7 @@ type Room struct {
 	BoardID         int64         `json:"board_id"`
 	IsClinical      bool          `json:"is_clinical"`
 	Archived        bool          `json:"archived"`
-	JourneyPointIDs []int64       `json:"journey_point_ids"`
+	JourneyPointIDs []string      `json:"journey_point_ids"`
 	Location        *RoomLocation `json:"location"`
 }
 
@@ -170,7 +170,7 @@ type LinkSet struct {
 }
 
 type PutRoomJourneyPointsRequest struct {
-	JourneyPointIDs *[]int64 `json:"journey_point_ids"`
+	JourneyPointIDs *[]string `json:"journey_point_ids"`
 }
 
 type PutJourneyPointRoomsRequest struct {
@@ -178,7 +178,12 @@ type PutJourneyPointRoomsRequest struct {
 }
 
 type RoomJourneyPoints struct {
-	JourneyPointIDs []int64 `json:"journey_point_ids"`
+	JourneyPointIDs []string `json:"journey_point_ids"`
+}
+
+// ColumnServicePoints is the PUT /point/{short_id}/service-points success body.
+type ColumnServicePoints struct {
+	ServicePointIDs []int64 `json:"service_point_ids"`
 }
 
 type JourneyPointRooms struct {

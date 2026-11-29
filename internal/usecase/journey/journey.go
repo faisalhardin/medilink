@@ -285,7 +285,7 @@ func (u *JourneyUC) ArchiveJourneyPoint(ctx context.Context, journeyPoint *model
 // missing room, another clinic, an orphan, and an archived room all arrive as
 // ErrorNoAffectedRow. They leave as one Set404 so the caller cannot tell which.
 func roomLookupErr(err error) error {
-	if errors.Is(err, constant.ErrorNoAffectedRow) {
+	if errors.Is(err, constant.ErrorNoAffectedRow) || errors.Is(err, constant.ErrorRowNotFound) {
 		return commonerr.Set404()
 	}
 	return err
@@ -348,7 +348,7 @@ func (u *JourneyUC) toRooms(ctx context.Context, rows []model.MstServicePoint) (
 	for _, row := range rows {
 		jp := jpByRoom[row.ID]
 		if jp == nil {
-			jp = []int64{}
+			jp = []string{}
 		}
 		loc := locByRoom[row.ID]
 		if loc != nil {
