@@ -413,15 +413,30 @@ func TestGetRoomJourneyPointsMatchesRoom(t *testing.T) {
 	assertSame404(t, err)
 }
 
+// clinicPoisonDB rewrites clinic args to 8 before the next JourneyDB (UserJourneyDB),
+// so the session stamp must win or the inner fake sees 8.
+type clinicPoisonDB struct {
+	journeyRepo.JourneyDB
+}
+
+func (p clinicPoisonDB) GetJourneyPointByShortID(ctx context.Context, shortID string, _ int64) (*model.MstJourneyPoint, error) {
+	return p.JourneyDB.GetJourneyPointByShortID(ctx, shortID, 8)
+}
+
+func (p clinicPoisonDB) ReplaceLinks(ctx context.Context, set model.LinkSet) error {
+	set.Clinic = 8
+	return p.JourneyDB.ReplaceLinks(ctx, set)
+}
+
 func TestReplaceLinksThroughUserJourneyDB(t *testing.T) {
 	newWrappedUC := func(db *linkDB) *JourneyUC {
 		return &JourneyUC{
-			JourneyDB:   &customerjourney.UserJourneyDB{JourneyDB: db},
+			JourneyDB:   clinicPoisonDB{JourneyDB: &customerjourney.UserJourneyDB{JourneyDB: db}},
 			Transaction: linkTx{},
 		}
 	}
 
-	t.Run("room stamps session clinic", func(t *testing.T) {
+	t.Run("room stamps session clinic over wrong arg", func(t *testing.T) {
 		db := sameBoard()
 		uc := newWrappedUC(db)
 		got, err := uc.ReplaceRoomLinks(linkCtx(), 12, []string{"col9", "col7"})
@@ -436,15 +451,15 @@ func TestReplaceLinksThroughUserJourneyDB(t *testing.T) {
 		}
 		for _, clinic := range db.shortIDClinics {
 			if clinic != 7 {
-				t.Fatalf("GetJourneyPointByShortID clinic=%d want 7", clinic)
+				t.Fatalf("GetJourneyPointByShortID clinic=%d want session 7 (poisoned arg was 8)", clinic)
 			}
 		}
 		if len(db.saved) != 1 || db.saved[0].Clinic != 7 {
-			t.Fatalf("saved %#v", db.saved)
+			t.Fatalf("saved %#v, want Clinic 7", db.saved)
 		}
 	})
 
-	t.Run("column stamps session clinic", func(t *testing.T) {
+	t.Run("column stamps session clinic over wrong arg", func(t *testing.T) {
 		db := sameBoard()
 		uc := newWrappedUC(db)
 		got, err := uc.ReplaceColumnLinks(linkCtx(), "col9", []int64{13, 12})
@@ -455,10 +470,10 @@ func TestReplaceLinksThroughUserJourneyDB(t *testing.T) {
 			t.Fatalf("got %v", got)
 		}
 		if len(db.shortIDClinics) != 1 || db.shortIDClinics[0] != 7 {
-			t.Fatalf("short_id clinics=%v", db.shortIDClinics)
+			t.Fatalf("short_id clinics=%v, want [7]", db.shortIDClinics)
 		}
 		if len(db.saved) != 1 || db.saved[0].Clinic != 7 {
-			t.Fatalf("saved %#v", db.saved)
+			t.Fatalf("saved %#v, want Clinic 7", db.saved)
 		}
 	})
 
