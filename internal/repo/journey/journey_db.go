@@ -461,19 +461,23 @@ func servicePointListCond(params model.GetServicePointParams) builder.Cond {
 	return cond
 }
 
-func (c *JourneyDB) ListJourneyPointIDs(ctx context.Context, roomIDs []int64) (resp map[int64][]int64, err error) {
-	resp = map[int64][]int64{}
+func (c *JourneyDB) ListJourneyPointIDs(ctx context.Context, roomIDs []int64) (resp map[int64][]string, err error) {
+	resp = map[int64][]string{}
 	if len(roomIDs) == 0 {
 		return
 	}
 
-	rows := []model.MapServicePointJourneyPoint{}
+	type roomColumnShort struct {
+		IDMstServicePoint int64  `xorm:"id_mst_service_point"`
+		ShortID           string `xorm:"short_id"`
+	}
+	rows := []roomColumnShort{}
 	err = c.DB.SlaveDB.Table(database.MapServicePointJourneyPoint).Alias("m").
 		Join(database.SQLInner, database.MstJourneyPointTable+" jp", "jp.id = m.id_mst_journey_point AND jp.delete_time IS NULL").
 		Join(database.SQLInner, database.MstServicePointTable+" sp", "sp.id = m.id_mst_service_point AND jp.id_mst_journey_board = sp.id_mst_journey_board").
-		Select("m.id_mst_service_point, m.id_mst_journey_point").
+		Select("m.id_mst_service_point, jp.short_id").
 		Where("m.id_mst_service_point = ANY(?)", pq.Array(roomIDs)).
-		OrderBy("m.id_mst_journey_point ASC").
+		OrderBy("jp.short_id ASC").
 		Find(&rows)
 	if err != nil {
 		err = errors.Wrap(err, WrapMsgListJourneyPointIDs)
@@ -481,7 +485,7 @@ func (c *JourneyDB) ListJourneyPointIDs(ctx context.Context, roomIDs []int64) (r
 	}
 
 	for _, row := range rows {
-		resp[row.IDMstServicePoint] = append(resp[row.IDMstServicePoint], row.IDMstJourneyPoint)
+		resp[row.IDMstServicePoint] = append(resp[row.IDMstServicePoint], row.ShortID)
 	}
 	return
 }

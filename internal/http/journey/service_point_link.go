@@ -52,26 +52,22 @@ func (h *JourneyHandler) PutRoomJourneyPoints(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	ids, err := h.JourneyUC.ReplaceLinks(ctx, model.LinkRoom, id, *body.JourneyPointIDs)
+	ids, err := h.JourneyUC.ReplaceRoomLinks(ctx, id, *body.JourneyPointIDs)
 	if err != nil {
 		commonwriter.SetError(ctx, w, err)
 		return
 	}
 	if ids == nil {
-		ids = []int64{}
+		ids = []string{}
 	}
 	commonwriter.SetOKWithData(ctx, w, model.RoomJourneyPoints{JourneyPointIDs: ids})
 }
 
 func (h *JourneyHandler) GetColumnRooms(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	id, err := pathInt64(r, "Journey Point")
-	if err != nil {
-		commonwriter.SetError(ctx, w, err)
-		return
-	}
+	shortID := chi.URLParam(r, "id")
 
-	resp, err := h.JourneyUC.GetColumnRooms(ctx, id)
+	resp, err := h.JourneyUC.GetColumnRooms(ctx, shortID)
 	if err != nil {
 		commonwriter.SetError(ctx, w, err)
 		return
@@ -81,14 +77,10 @@ func (h *JourneyHandler) GetColumnRooms(w http.ResponseWriter, r *http.Request) 
 
 func (h *JourneyHandler) PutColumnRooms(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	id, err := pathInt64(r, "Journey Point")
-	if err != nil {
-		commonwriter.SetError(ctx, w, err)
-		return
-	}
+	shortID := chi.URLParam(r, "id")
 
 	body := model.PutJourneyPointRoomsRequest{}
-	if err = bindingBind(r, &body); err != nil {
+	if err := bindingBind(r, &body); err != nil {
 		commonwriter.SetError(ctx, w, err)
 		return
 	}
@@ -97,7 +89,7 @@ func (h *JourneyHandler) PutColumnRooms(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	ids, err := h.JourneyUC.ReplaceLinks(ctx, model.LinkColumn, id, *body.ServicePointIDs)
+	ids, err := h.JourneyUC.ReplaceColumnLinks(ctx, shortID, *body.ServicePointIDs)
 	if err != nil {
 		commonwriter.SetError(ctx, w, err)
 		return
@@ -105,7 +97,5 @@ func (h *JourneyHandler) PutColumnRooms(w http.ResponseWriter, r *http.Request) 
 	if ids == nil {
 		ids = []int64{}
 	}
-	commonwriter.SetOKWithData(ctx, w, struct {
-		ServicePointIDs []int64 `json:"service_point_ids"`
-	}{ServicePointIDs: ids})
+	commonwriter.SetOKWithData(ctx, w, model.ColumnServicePoints{ServicePointIDs: ids})
 }

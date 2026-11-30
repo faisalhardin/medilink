@@ -35,8 +35,8 @@ func (b *boardLookup) InserNewServicePoint(context.Context, *model.MstServicePoi
 	return nil
 }
 
-func (b *boardLookup) ListJourneyPointIDs(context.Context, []int64) (map[int64][]int64, error) {
-	return map[int64][]int64{}, nil
+func (b *boardLookup) ListJourneyPointIDs(context.Context, []int64) (map[int64][]string, error) {
+	return map[int64][]string{}, nil
 }
 
 func TestInsertNewServicePointHidesMissingClinicAndForeignBoard(t *testing.T) {
@@ -105,7 +105,7 @@ type roomListDB struct {
 	listRows   []model.MstServicePoint
 	getRow     *model.MstServicePoint
 	getErr     error
-	jp         map[int64][]int64
+	jp         map[int64][]string
 }
 
 func (r *roomListDB) ListServicePoints(_ context.Context, params model.GetServicePointParams) ([]model.MstServicePoint, error) {
@@ -120,11 +120,11 @@ func (r *roomListDB) GetServicePoint(_ context.Context, sp model.MstServicePoint
 	return r.getRow, nil
 }
 
-func (r *roomListDB) ListJourneyPointIDs(_ context.Context, roomIDs []int64) (map[int64][]int64, error) {
+func (r *roomListDB) ListJourneyPointIDs(_ context.Context, roomIDs []int64) (map[int64][]string, error) {
 	if r.jp != nil {
 		return r.jp, nil
 	}
-	return map[int64][]int64{}, nil
+	return map[int64][]string{}, nil
 }
 
 func TestListServicePointsBuildsRoomObject(t *testing.T) {
@@ -132,7 +132,7 @@ func TestListServicePointsBuildsRoomObject(t *testing.T) {
 		listRows: []model.MstServicePoint{{
 			ID: 12, Name: "Poli Gigi 1", IDMstBoard: 3, IDMstInstitution: 7,
 		}},
-		jp: map[int64][]int64{12: {7, 9}},
+		jp: map[int64][]string{12: {"col7", "col9"}},
 	}
 	uc := &JourneyUC{JourneyDB: repo}
 	rooms, err := uc.ListServicePoints(context.Background(), model.GetServicePointParams{IDMstInstitution: 7})
@@ -146,7 +146,7 @@ func TestListServicePointsBuildsRoomObject(t *testing.T) {
 	if got.ID != 12 || got.Name != "Poli Gigi 1" || got.BoardID != 3 || got.IsClinical || got.Location != nil {
 		t.Fatalf("room=%#v", got)
 	}
-	if len(got.JourneyPointIDs) != 2 || got.JourneyPointIDs[0] != 7 || got.JourneyPointIDs[1] != 9 {
+	if len(got.JourneyPointIDs) != 2 || got.JourneyPointIDs[0] != "col7" || got.JourneyPointIDs[1] != "col9" {
 		t.Fatalf("journey_point_ids=%v", got.JourneyPointIDs)
 	}
 }
@@ -184,7 +184,7 @@ func TestGetServicePointRoomShapeAnd404(t *testing.T) {
 type roomDB struct {
 	journeyRepo.JourneyDB
 	rows []model.MstServicePoint
-	jp   map[int64][]int64
+	jp   map[int64][]string
 }
 
 func (r roomDB) ListServicePoints(context.Context, model.GetServicePointParams) ([]model.MstServicePoint, error) {
@@ -200,7 +200,7 @@ func (r roomDB) GetServicePoint(_ context.Context, sp model.MstServicePoint) (*m
 	return nil, errors.Wrap(constant.ErrorNoAffectedRow, "hidden")
 }
 
-func (r roomDB) ListJourneyPointIDs(context.Context, []int64) (map[int64][]int64, error) {
+func (r roomDB) ListJourneyPointIDs(context.Context, []int64) (map[int64][]string, error) {
 	return r.jp, nil
 }
 
@@ -220,7 +220,7 @@ func TestListServicePointsReturnsRooms(t *testing.T) {
 			{ID: 12, Name: "Poli Gigi", IDMstBoard: 3, IDMstInstitution: 7},
 			{ID: 13, Name: "Kasir", IDMstBoard: 3, IDMstInstitution: 7, DeleteTime: &deleted},
 		},
-		jp: map[int64][]int64{12: {7, 9}},
+		jp: map[int64][]string{12: {"col7", "col9"}},
 	}
 	uc := &JourneyUC{JourneyDB: repo}
 	got, err := uc.ListServicePoints(context.Background(), model.GetServicePointParams{IDMstInstitution: 7})
@@ -228,8 +228,8 @@ func TestListServicePointsReturnsRooms(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []model.Room{
-		{ID: 12, Name: "Poli Gigi", BoardID: 3, JourneyPointIDs: []int64{7, 9}},
-		{ID: 13, Name: "Kasir", BoardID: 3, JourneyPointIDs: []int64{}, Archived: true},
+		{ID: 12, Name: "Poli Gigi", BoardID: 3, JourneyPointIDs: []string{"col7", "col9"}},
+		{ID: 13, Name: "Kasir", BoardID: 3, JourneyPointIDs: []string{}, Archived: true},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %#v\nwant %#v", got, want)
@@ -260,7 +260,7 @@ func TestGetServicePointReturnsRoomOr404(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := &model.Room{ID: 12, Name: "Poli", BoardID: 3, JourneyPointIDs: []int64{}}
+	want := &model.Room{ID: 12, Name: "Poli", BoardID: 3, JourneyPointIDs: []string{}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %#v want %#v", got, want)
 	}

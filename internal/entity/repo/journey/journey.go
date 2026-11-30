@@ -28,7 +28,7 @@ type JourneyDB interface {
 
 	InserNewServicePoint(ctx context.Context, mstServicePoint *model.MstServicePoint) (err error)
 	ListServicePoints(ctx context.Context, params model.GetServicePointParams) (resp []model.MstServicePoint, err error)
-	ListJourneyPointIDs(ctx context.Context, roomIDs []int64) (resp map[int64][]int64, err error)
+	ListJourneyPointIDs(ctx context.Context, roomIDs []int64) (resp map[int64][]string, err error)
 	ListLinkNodes(ctx context.Context, query model.LinkQuery) (nodes []model.LinkNode, err error)
 	LockJourneyBoard(ctx context.Context, boardID int64) (err error)
 	LockRoom(ctx context.Context, clinicID, roomID int64) (room *model.MstServicePoint, err error)

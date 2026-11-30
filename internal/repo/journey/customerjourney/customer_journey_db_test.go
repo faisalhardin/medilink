@@ -177,7 +177,7 @@ func TestInserNewServicePointRejectsEmptyClinicAndStampsCaller(t *testing.T) {
 	}
 }
 
-func TestLinkReadsUseCallerClinicAndWritesPassThrough(t *testing.T) {
+func TestLinkReadsAndReplaceLinksStampCallerClinic(t *testing.T) {
 	for _, clinic := range []int64{0, -1} {
 		repo := &recordingRoomDB{}
 		c := &UserJourneyDB{JourneyDB: repo}
@@ -213,8 +213,31 @@ func TestLinkReadsUseCallerClinicAndWritesPassThrough(t *testing.T) {
 	if err := c.ReplaceLinks(ctx, set); err != nil {
 		t.Fatal(err)
 	}
-	if repo.calls != 4 || repo.institution != 4 {
-		t.Fatalf("calls=%d institution=%d, want the set clinic left unchanged", repo.calls, repo.institution)
+	if repo.calls != 4 || repo.institution != 7 {
+		t.Fatalf("calls=%d institution=%d, want Clinic stamped from roomClinicID", repo.calls, repo.institution)
+	}
+}
+
+func TestReplaceLinksStampsClinicAndSkipsRepoWithoutClinic(t *testing.T) {
+	for _, clinic := range []int64{0, -1} {
+		repo := &recordingRoomDB{}
+		c := &UserJourneyDB{JourneyDB: repo}
+		ctx := auth.SetUserDetailToCtx(context.Background(), model.UserJWTPayload{InstitutionID: clinic})
+		err := c.ReplaceLinks(ctx, model.LinkSet{Side: model.LinkRoom, Clinic: 99, Board: 3, Subject: 9})
+		assertWire(t, err, commonerr.Set404())
+		if repo.calls != 0 {
+			t.Fatalf("clinic %d reached the repo %d time(s)", clinic, repo.calls)
+		}
+	}
+
+	repo := &recordingRoomDB{}
+	c := &UserJourneyDB{JourneyDB: repo}
+	ctx := auth.SetUserDetailToCtx(context.Background(), model.UserJWTPayload{InstitutionID: 7})
+	if err := c.ReplaceLinks(ctx, model.LinkSet{Side: model.LinkColumn, Clinic: 99, Board: 3, Subject: 4, Targets: []int64{12}}); err != nil {
+		t.Fatal(err)
+	}
+	if repo.calls != 1 || repo.institution != 7 {
+		t.Fatalf("calls=%d institution=%d, want 1 and 7", repo.calls, repo.institution)
 	}
 }
 

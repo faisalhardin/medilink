@@ -69,8 +69,8 @@ func (w *writeDB) GetServicePoint(_ context.Context, sp model.MstServicePoint) (
 	return w.row, nil
 }
 
-func (w *writeDB) ListJourneyPointIDs(context.Context, []int64) (map[int64][]int64, error) {
-	return map[int64][]int64{}, nil
+func (w *writeDB) ListJourneyPointIDs(context.Context, []int64) (map[int64][]string, error) {
+	return map[int64][]string{}, nil
 }
 
 type lockedLocation struct {

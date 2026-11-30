@@ -37,7 +37,7 @@ func (u *roomWriteUC) UpdateServicePoint(_ context.Context, id int64, req model.
 
 func TestServicePointWriteHandlersReturnRoom(t *testing.T) {
 	uc := &roomWriteUC{room: &model.Room{
-		ID: 42, Name: "Poli", BoardID: 3, JourneyPointIDs: []int64{},
+		ID: 42, Name: "Poli", BoardID: 3, JourneyPointIDs: []string{},
 	}}
 	h := &JourneyHandler{JourneyUC: uc}
 
