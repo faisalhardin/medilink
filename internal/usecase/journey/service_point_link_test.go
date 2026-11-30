@@ -11,10 +11,12 @@ import (
 	"github.com/faisalhardin/medilink/internal/entity/constant"
 	"github.com/faisalhardin/medilink/internal/entity/model"
 	journeyRepo "github.com/faisalhardin/medilink/internal/entity/repo/journey"
+	"github.com/faisalhardin/medilink/internal/library/common/commonerr"
 	liblog "github.com/faisalhardin/medilink/internal/library/common/log"
 	"github.com/faisalhardin/medilink/internal/library/common/log/logger"
 	commonwriter "github.com/faisalhardin/medilink/internal/library/common/writer"
 	"github.com/faisalhardin/medilink/internal/library/middlewares/auth"
+	"github.com/faisalhardin/medilink/internal/repo/journey/customerjourney"
 	"github.com/go-xorm/xorm"
 	"github.com/pkg/errors"
 )
@@ -26,15 +28,16 @@ func (linkTx) Finish(*xorm.Session, *error)                 {}
 
 type linkDB struct {
 	journeyRepo.JourneyDB
-	rooms       map[int64]model.LinkNode
-	columns     map[string]*model.MstJourneyPoint
-	saved       []model.LinkSet
-	locked      []int64
-	columnRooms map[int64][]model.PickerRoom
-	listRooms   int
-	row         *model.MstServicePoint
-	jp          map[int64][]string
-	getErr      error
+	rooms          map[int64]model.LinkNode
+	columns        map[string]*model.MstJourneyPoint
+	saved          []model.LinkSet
+	locked         []int64
+	columnRooms    map[int64][]model.PickerRoom
+	listRooms      int
+	row            *model.MstServicePoint
+	jp             map[int64][]string
+	getErr         error
+	shortIDClinics []int64
 }
 
 func (d *linkDB) ListLinkNodes(_ context.Context, query model.LinkQuery) ([]model.LinkNode, error) {
@@ -58,7 +61,8 @@ func (d *linkDB) ListLinkNodes(_ context.Context, query model.LinkQuery) ([]mode
 	return out, nil
 }
 
-func (d *linkDB) GetJourneyPointByShortID(_ context.Context, shortID string, _ int64) (*model.MstJourneyPoint, error) {
+func (d *linkDB) GetJourneyPointByShortID(_ context.Context, shortID string, clinic int64) (*model.MstJourneyPoint, error) {
+	d.shortIDClinics = append(d.shortIDClinics, clinic)
 	if col, ok := d.columns[shortID]; ok {
 		return col, nil
 	}
@@ -407,6 +411,85 @@ func TestGetRoomJourneyPointsMatchesRoom(t *testing.T) {
 	db.getErr = errors.Wrap(constant.ErrorNoAffectedRow, "hidden")
 	_, err = uc.GetRoomJourneyPoints(context.Background(), 12)
 	assertSame404(t, err)
+}
+
+func TestReplaceLinksThroughUserJourneyDB(t *testing.T) {
+	newWrappedUC := func(db *linkDB) *JourneyUC {
+		return &JourneyUC{
+			JourneyDB:   &customerjourney.UserJourneyDB{JourneyDB: db},
+			Transaction: linkTx{},
+		}
+	}
+
+	t.Run("room stamps session clinic", func(t *testing.T) {
+		db := sameBoard()
+		uc := newWrappedUC(db)
+		got, err := uc.ReplaceRoomLinks(linkCtx(), 12, []string{"col9", "col7"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(got, []string{"col7", "col9"}) {
+			t.Fatalf("got %v", got)
+		}
+		if len(db.shortIDClinics) != 2 {
+			t.Fatalf("short_id lookups=%v", db.shortIDClinics)
+		}
+		for _, clinic := range db.shortIDClinics {
+			if clinic != 7 {
+				t.Fatalf("GetJourneyPointByShortID clinic=%d want 7", clinic)
+			}
+		}
+		if len(db.saved) != 1 || db.saved[0].Clinic != 7 {
+			t.Fatalf("saved %#v", db.saved)
+		}
+	})
+
+	t.Run("column stamps session clinic", func(t *testing.T) {
+		db := sameBoard()
+		uc := newWrappedUC(db)
+		got, err := uc.ReplaceColumnLinks(linkCtx(), "col9", []int64{13, 12})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(got, []int64{12, 13}) {
+			t.Fatalf("got %v", got)
+		}
+		if len(db.shortIDClinics) != 1 || db.shortIDClinics[0] != 7 {
+			t.Fatalf("short_id clinics=%v", db.shortIDClinics)
+		}
+		if len(db.saved) != 1 || db.saved[0].Clinic != 7 {
+			t.Fatalf("saved %#v", db.saved)
+		}
+	})
+
+	for _, tc := range []struct {
+		name string
+		ctx  context.Context
+		want error
+	}{
+		{name: "no session", ctx: context.Background(), want: commonerr.SetNewUnauthorizedAPICall()},
+		{name: "clinic 0", ctx: auth.SetUserDetailToCtx(context.Background(), model.UserJWTPayload{InstitutionID: 0}), want: commonerr.Set404()},
+		{name: "clinic negative", ctx: auth.SetUserDetailToCtx(context.Background(), model.UserJWTPayload{InstitutionID: -1}), want: commonerr.Set404()},
+	} {
+		t.Run("room "+tc.name, func(t *testing.T) {
+			db := sameBoard()
+			uc := newWrappedUC(db)
+			_, err := uc.ReplaceRoomLinks(tc.ctx, 12, []string{"col9"})
+			assertWire(t, err, tc.want)
+			if len(db.shortIDClinics) != 0 || len(db.saved) != 0 {
+				t.Fatalf("inner repo called: clinics=%v saved=%v", db.shortIDClinics, db.saved)
+			}
+		})
+		t.Run("column "+tc.name, func(t *testing.T) {
+			db := sameBoard()
+			uc := newWrappedUC(db)
+			_, err := uc.ReplaceColumnLinks(tc.ctx, "col9", []int64{12})
+			assertWire(t, err, tc.want)
+			if len(db.shortIDClinics) != 0 || len(db.saved) != 0 {
+				t.Fatalf("inner repo called: clinics=%v saved=%v", db.shortIDClinics, db.saved)
+			}
+		})
+	}
 }
 
 func assertErrorName(t *testing.T, err error, status int, name string) {
