@@ -426,15 +426,21 @@ func (c *JourneyDB) ListServicePoints(ctx context.Context, params model.GetServi
 		return []model.MstServicePoint{}, nil
 	}
 
-	session := c.DB.SlaveDB.Table(database.MstServicePointTable)
+	session := c.DB.SlaveDB.Table(database.MstServicePointTable).Alias("sp")
 	if params.IncludeArchived {
 		session.Unscoped()
 	}
+	boardOn := "b.id = sp.id_mst_journey_board"
+	if !params.IncludeArchived {
+		boardOn += " AND b.delete_time IS NULL"
+	}
 
 	err = session.
+		Join(database.SQLInner, database.MstJourneyBoardTable+" b", boardOn).
+		Select("sp.*").
 		Where(servicePointListCond(params)).
 		Limit(params.Limit, params.Offset).
-		OrderBy("id ASC").
+		OrderBy("sp.id ASC").
 		Find(&resp)
 	if err != nil {
 		err = errors.Wrap(err, WrapMsgListServicePoints)
@@ -444,19 +450,19 @@ func (c *JourneyDB) ListServicePoints(ctx context.Context, params model.GetServi
 }
 
 func servicePointListCond(params model.GetServicePointParams) builder.Cond {
-	cond := builder.And(builder.Eq{"id_mst_institution": params.IDMstInstitution})
+	cond := builder.And(builder.Eq{"sp.id_mst_institution": params.IDMstInstitution})
 	if len(params.ID) > 0 {
-		cond = cond.And(builder.Expr("id = ANY(?)", pq.Array(params.ID)))
+		cond = cond.And(builder.Expr("sp.id = ANY(?)", pq.Array(params.ID)))
 	}
 	if len(params.Name) > 0 {
 		substringNames := []string{}
 		for _, name := range params.Name {
 			substringNames = append(substringNames, fmt.Sprintf("%%%s%%", name))
 		}
-		cond = cond.And(builder.Expr("name ilike ANY(?)", pq.Array(substringNames)))
+		cond = cond.And(builder.Expr("sp.name ilike ANY(?)", pq.Array(substringNames)))
 	}
 	if params.IDMstBoard > 0 {
-		cond = cond.And(builder.Eq{"id_mst_journey_board": params.IDMstBoard})
+		cond = cond.And(builder.Eq{"sp.id_mst_journey_board": params.IDMstBoard})
 	}
 	return cond
 }
@@ -710,10 +716,12 @@ func (c *JourneyDB) GetServicePoint(ctx context.Context, servicePoint model.MstS
 		return
 	}
 
-	session := c.DB.SlaveDB.Table(database.MstServicePointTable)
+	session := c.DB.SlaveDB.Table(database.MstServicePointTable).Alias("sp")
 	resp = &servicePoint
 	found, err := session.
-		Where("id = ? AND id_mst_institution = ?", resp.ID, resp.IDMstInstitution).
+		Join(database.SQLInner, database.MstJourneyBoardTable+" b", "b.id = sp.id_mst_journey_board AND b.delete_time IS NULL").
+		Select("sp.*").
+		Where("sp.id = ? AND sp.id_mst_institution = ?", resp.ID, resp.IDMstInstitution).
 		Get(resp)
 	if err != nil {
 		err = errors.Wrap(err, WrapMsgGetServicePoint)
