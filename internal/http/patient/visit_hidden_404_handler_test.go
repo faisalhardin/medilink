@@ -1,0 +1,299 @@
+package patient
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/faisalhardin/medilink/internal/entity/constant"
+	"github.com/faisalhardin/medilink/internal/entity/model"
+	journeyrepo "github.com/faisalhardin/medilink/internal/entity/repo/journey"
+	patientrepo "github.com/faisalhardin/medilink/internal/entity/repo/patient"
+	"github.com/faisalhardin/medilink/internal/library/common/commonerr"
+	commonwriter "github.com/faisalhardin/medilink/internal/library/common/writer"
+	"github.com/faisalhardin/medilink/internal/library/middlewares/auth"
+	visituc "github.com/faisalhardin/medilink/internal/usecase/visit"
+	"github.com/go-chi/chi/v5"
+	"github.com/go-xorm/xorm"
+)
+
+const (
+	wireClinicID int64 = 42
+	wireVisitID  int64 = 100
+)
+
+type latestVisitSpy struct {
+	visituc.VisitUC
+	called bool
+}
+
+func (s *latestVisitSpy) GetPatientVisitDetail(context.Context, model.GetPatientVisitParams) (model.GetPatientVisitDetailResponse, error) {
+	s.called = true
+	return model.GetPatientVisitDetailResponse{
+		TrxPatientVisit: model.TrxPatientVisit{ID: 77},
+	}, nil
+}
+
+type wireTx struct{}
+
+func (wireTx) Begin(context.Context) (*xorm.Session, error) { return nil, nil }
+func (wireTx) Finish(*xorm.Session, *error)                 {}
+
+type wireVisitDB struct {
+	patientrepo.PatientDB
+	visit    model.TrxPatientVisit
+	recorded *model.TrxPatientVisit
+	detail   *model.DtlPatientVisit
+}
+
+func (d *wireVisitDB) GetPatients(context.Context, model.GetPatientParams) ([]model.MstPatientInstitution, error) {
+	return []model.MstPatientInstitution{{ID: 5}}, nil
+}
+
+func (d *wireVisitDB) GetPatientVisitsByID(context.Context, int64) (model.TrxPatientVisit, error) {
+	return d.visit, nil
+}
+
+func (d *wireVisitDB) GetPatientVisits(_ context.Context, p model.GetPatientVisitParams) ([]model.GetPatientVisitResponse, error) {
+	if d.visit.ID == 0 || p.IDPatientVisit != d.visit.ID || p.IDMstInstitution != d.visit.IDMstInstitution {
+		return nil, nil
+	}
+	return []model.GetPatientVisitResponse{{TrxPatientVisit: d.visit}}, nil
+}
+
+func (d *wireVisitDB) RecordPatientVisit(_ context.Context, visit *model.TrxPatientVisit) error {
+	copied := *visit
+	d.recorded = &copied
+	return nil
+}
+
+func (d *wireVisitDB) InsertDtlPatientVisit(_ context.Context, detail *model.DtlPatientVisit) error {
+	copied := *detail
+	d.detail = &copied
+	return nil
+}
+
+type wireJourney struct {
+	journeyrepo.JourneyDB
+	miss  map[string]struct{}
+	rooms []model.PickerRoom
+}
+
+func (j wireJourney) GetJourneyPointByShortID(_ context.Context, shortID string, institutionID int64) (*model.MstJourneyPoint, error) {
+	if _, hidden := j.miss[shortID]; hidden {
+		return nil, constant.ErrorRowNotFound
+	}
+	return &model.MstJourneyPoint{
+		ID: 7, Name: "Start", ShortID: shortID,
+		IDMstInstitution: institutionID, IDMstJourneyBoard: 3,
+	}, nil
+}
+
+func (wireJourney) GetJourneyBoardByJourneyPoint(context.Context, model.MstJourneyPoint) (model.MstJourneyBoard, error) {
+	return model.MstJourneyBoard{ID: 3}, nil
+}
+
+func (j wireJourney) ListColumnRooms(context.Context, int64, int64) ([]model.PickerRoom, error) {
+	return j.rooms, nil
+}
+
+func (j wireJourney) LockRoomShare(_ context.Context, clinicID, roomID int64) (*model.MstServicePoint, error) {
+	return &model.MstServicePoint{ID: roomID, IDMstInstitution: clinicID}, nil
+}
+
+func wireUC(db *wireVisitDB, rooms []model.PickerRoom) *visituc.VisitUC {
+	return &visituc.VisitUC{
+		PatientDB:   db,
+		JourneyDB:   wireJourney{miss: map[string]struct{}{"nosuchxx": {}}, rooms: rooms},
+		Transaction: wireTx{},
+	}
+}
+
+func ownVisit() model.TrxPatientVisit {
+	return model.TrxPatientVisit{ID: wireVisitID, IDMstInstitution: wireClinicID}
+}
+
+func wireReq(method, target, body, id string) *http.Request {
+	var reader *strings.Reader
+	if body != "" {
+		reader = strings.NewReader(body)
+	}
+	var req *http.Request
+	if reader == nil {
+		req = httptest.NewRequest(method, target, nil)
+	} else {
+		req = httptest.NewRequest(method, target, reader)
+	}
+	if method != http.MethodGet {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	rctx := chi.NewRouteContext()
+	if id != "" {
+		rctx.URLParams.Add("id", id)
+	}
+	ctx := context.WithValue(req.Context(), chi.RouteCtxKey, rctx)
+	ctx = auth.SetUserDetailToCtx(ctx, model.UserJWTPayload{
+		InstitutionID: wireClinicID,
+		Email:         "caller@clinic.test",
+	})
+	return req.WithContext(ctx)
+}
+
+func printWire(t *testing.T, name string, rec *httptest.ResponseRecorder, want error) {
+	t.Helper()
+	fmt.Printf("WIRE %s status=%d body=%s\n", name, rec.Code, rec.Body.Bytes())
+	got := httptest.NewRecorder()
+	if err := commonwriter.SetError(context.Background(), got, want); err != nil {
+		t.Fatal(err)
+	}
+	if rec.Code != got.Code || !bytes.Equal(rec.Body.Bytes(), got.Body.Bytes()) {
+		t.Fatalf("got %d %s want %d %s", rec.Code, rec.Body.Bytes(), got.Code, got.Body.Bytes())
+	}
+}
+
+func assertNoColumnWrite(t *testing.T, db *wireVisitDB) {
+	t.Helper()
+	if db.recorded != nil {
+		t.Fatalf("wrote visit column %d", db.recorded.IDMstJourneyPoint)
+	}
+	if db.detail != nil {
+		t.Fatalf("wrote step column %d", db.detail.IDMstJourneyPoint)
+	}
+}
+
+func TestHiddenVisit404Wire(t *testing.T) {
+	notFound := commonerr.Set404()
+	missBody := commonerr.SetNewBadRequest("invalid", "no patient visit found")
+
+	t.Run("GET /v1/visit/0", func(t *testing.T) {
+		spy := &latestVisitSpy{}
+		h := &PatientHandler{VisitUC: spy}
+		rec := httptest.NewRecorder()
+		h.GetPatientVisits(rec, wireReq(http.MethodGet, "/v1/visit/0", "", "0"))
+		printWire(t, "GET /v1/visit/0", rec, notFound)
+		if spy.called {
+			t.Fatal("GET /v1/visit/0 looked up a visit")
+		}
+	})
+
+	t.Run("GET /v1/visit/-5", func(t *testing.T) {
+		spy := &latestVisitSpy{}
+		h := &PatientHandler{VisitUC: spy}
+		rec := httptest.NewRecorder()
+		h.GetPatientVisits(rec, wireReq(http.MethodGet, "/v1/visit/-5", "", "-5"))
+		printWire(t, "GET /v1/visit/-5", rec, notFound)
+		if spy.called {
+			t.Fatal("GET /v1/visit/-5 looked up a visit")
+		}
+	})
+
+	t.Run("move other clinic", func(t *testing.T) {
+		db := &wireVisitDB{visit: model.TrxPatientVisit{ID: wireVisitID, IDMstInstitution: wireClinicID + 1}}
+		h := &PatientHandler{VisitUC: wireUC(db, nil)}
+		rec := httptest.NewRecorder()
+		h.UpdatePatientVisit(rec, wireReq(http.MethodPut, "/v1/visit/100", `{"journey_point_id":"jp"}`, "100"))
+		printWire(t, "PUT /v1/visit/100 other clinic", rec, notFound)
+		assertNoColumnWrite(t, db)
+	})
+
+	t.Run("touchpoint other clinic", func(t *testing.T) {
+		db := &wireVisitDB{visit: model.TrxPatientVisit{ID: wireVisitID, IDMstInstitution: wireClinicID + 1}}
+		h := &PatientHandler{VisitUC: wireUC(db, nil)}
+		rec := httptest.NewRecorder()
+		body := `{"id_trx_patient_visit":100,"id_mst_journey_point":"jp"}`
+		h.UpsertVisitTouchpoint(rec, wireReq(http.MethodPost, "/v1/visit-detail", body, ""))
+		printWire(t, "POST /v1/visit-detail other clinic", rec, notFound)
+		assertNoColumnWrite(t, db)
+	})
+
+	t.Run("move missing", func(t *testing.T) {
+		db := &wireVisitDB{}
+		h := &PatientHandler{VisitUC: wireUC(db, nil)}
+		rec := httptest.NewRecorder()
+		h.UpdatePatientVisit(rec, wireReq(http.MethodPut, "/v1/visit/100", `{"journey_point_id":"jp"}`, "100"))
+		printWire(t, "PUT /v1/visit/100 missing", rec, notFound)
+		assertNoColumnWrite(t, db)
+	})
+
+	t.Run("touchpoint missing", func(t *testing.T) {
+		db := &wireVisitDB{}
+		h := &PatientHandler{VisitUC: wireUC(db, nil)}
+		rec := httptest.NewRecorder()
+		body := `{"id_trx_patient_visit":100,"id_mst_journey_point":"jp"}`
+		h.UpsertVisitTouchpoint(rec, wireReq(http.MethodPost, "/v1/visit-detail", body, ""))
+		printWire(t, "POST /v1/visit-detail missing", rec, notFound)
+		assertNoColumnWrite(t, db)
+	})
+
+	t.Run("create unknown short_id", func(t *testing.T) {
+		db := &wireVisitDB{visit: ownVisit()}
+		h := &PatientHandler{VisitUC: wireUC(db, nil)}
+		rec := httptest.NewRecorder()
+		h.InsertNewVisit(rec, wireReq(http.MethodPost, "/v1/visit", `{"patient_uuid":"p","journey_point_id":"nosuchxx"}`, ""))
+		printWire(t, "POST /v1/visit unknown short_id", rec, notFound)
+		assertNoColumnWrite(t, db)
+	})
+
+	t.Run("touchpoint unknown short_id", func(t *testing.T) {
+		db := &wireVisitDB{visit: ownVisit()}
+		h := &PatientHandler{VisitUC: wireUC(db, nil)}
+		rec := httptest.NewRecorder()
+		body := `{"id_trx_patient_visit":100,"id_mst_journey_point":"nosuchxx"}`
+		h.UpsertVisitTouchpoint(rec, wireReq(http.MethodPost, "/v1/visit-detail", body, ""))
+		printWire(t, "POST /v1/visit-detail unknown short_id", rec, notFound)
+		assertNoColumnWrite(t, db)
+	})
+
+	t.Run("move unknown column", func(t *testing.T) {
+		db := &wireVisitDB{visit: ownVisit()}
+		h := &PatientHandler{VisitUC: wireUC(db, nil)}
+		rec := httptest.NewRecorder()
+		h.UpdatePatientVisit(rec, wireReq(http.MethodPut, "/v1/visit/100", `{"journey_point_id":"nosuchxx"}`, "100"))
+		printWire(t, "PUT /v1/visit/100 unknown column", rec, notFound)
+		assertNoColumnWrite(t, db)
+	})
+
+	t.Run("GET /v1/visit-detail without visit id", func(t *testing.T) {
+		db := &wireVisitDB{visit: ownVisit()}
+		h := &PatientHandler{VisitUC: wireUC(db, nil)}
+		rec := httptest.NewRecorder()
+		h.GetVisitTouchpoint(rec, wireReq(http.MethodGet, "/v1/visit-detail/4", "", "4"))
+		printWire(t, "GET /v1/visit-detail/4 without id_trx_patient_visit", rec, missBody)
+		if bytes.Equal(rec.Body.Bytes(), mustWire(t, notFound)) {
+			t.Fatal("missing visit id on GET /v1/visit-detail returned 404")
+		}
+	})
+
+	t.Run("move room_required", func(t *testing.T) {
+		db := &wireVisitDB{visit: ownVisit()}
+		rooms := []model.PickerRoom{{ID: 11, Name: "A"}, {ID: 12, Name: "B"}}
+		h := &PatientHandler{VisitUC: wireUC(db, rooms)}
+		rec := httptest.NewRecorder()
+		h.UpdatePatientVisit(rec, wireReq(http.MethodPut, "/v1/visit/100", `{"journey_point_id":"jp"}`, "100"))
+		printWire(t, "PUT /v1/visit/100 room_required", rec, commonerr.RoomRequired())
+		assertNoColumnWrite(t, db)
+	})
+
+	t.Run("move room_not_in_column", func(t *testing.T) {
+		db := &wireVisitDB{visit: ownVisit()}
+		rooms := []model.PickerRoom{{ID: 12, Name: "B"}}
+		h := &PatientHandler{VisitUC: wireUC(db, rooms)}
+		rec := httptest.NewRecorder()
+		h.UpdatePatientVisit(rec, wireReq(http.MethodPut, "/v1/visit/100", `{"journey_point_id":"jp","service_point_id":11}`, "100"))
+		printWire(t, "PUT /v1/visit/100 room_not_in_column", rec, commonerr.RoomNotInColumn())
+		assertNoColumnWrite(t, db)
+	})
+}
+
+func mustWire(t *testing.T, err error) []byte {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	if writeErr := commonwriter.SetError(context.Background(), rec, err); writeErr != nil {
+		t.Fatal(writeErr)
+	}
+	return rec.Body.Bytes()
+}

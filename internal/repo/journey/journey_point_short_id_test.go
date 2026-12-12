@@ -75,9 +75,21 @@ func TestGetJourneyPointByShortID_ClinicScopedLiveOnly(t *testing.T) {
 	if _, err := db.DB.MasterDB.Table("mdl_mst_journey_point").Insert(&pointB); err != nil {
 		t.Fatalf("insert point B: %v", err)
 	}
+	shortArch := ("c" + suffix + "00000000")[:8]
+	boardArch := model.MstJourneyBoard{Name: "board-arch", IDMstInstitution: instA.ID}
+	if _, err := db.DB.MasterDB.Table("mdl_mst_journey_board").Insert(&boardArch); err != nil {
+		t.Fatalf("insert board to archive: %v", err)
+	}
+	pointArch := model.MstJourneyPoint{
+		Name: "col-arch", ShortID: shortArch, Position: 2,
+		IDMstJourneyBoard: boardArch.ID, IDMstInstitution: instA.ID,
+	}
+	if _, err := db.DB.MasterDB.Table("mdl_mst_journey_point").Insert(&pointArch); err != nil {
+		t.Fatalf("insert point on board to archive: %v", err)
+	}
 	t.Cleanup(func() {
-		_, _ = db.DB.MasterDB.Exec("DELETE FROM mdl_mst_journey_point WHERE id IN (?, ?)", pointA.ID, pointB.ID)
-		_, _ = db.DB.MasterDB.Exec("DELETE FROM mdl_mst_journey_board WHERE id IN (?, ?)", boardA.ID, boardB.ID)
+		_, _ = db.DB.MasterDB.Exec("DELETE FROM mdl_mst_journey_point WHERE id IN (?, ?, ?)", pointA.ID, pointB.ID, pointArch.ID)
+		_, _ = db.DB.MasterDB.Exec("DELETE FROM mdl_mst_journey_board WHERE id IN (?, ?, ?)", boardA.ID, boardB.ID, boardArch.ID)
 		_, _ = db.DB.MasterDB.Exec("DELETE FROM mdl_mst_institution WHERE id IN (?, ?)", instA.ID, instB.ID)
 	})
 
@@ -91,6 +103,21 @@ func TestGetJourneyPointByShortID_ClinicScopedLiveOnly(t *testing.T) {
 	if got == nil || got.ID != pointA.ID {
 		t.Fatalf("own live column got=%+v want id=%d", got, pointA.ID)
 	}
+
+	got, err = db.GetJourneyPointByShortID(ctx, shortArch, instA.ID)
+	if err != nil {
+		t.Fatalf("column on live board: %v", err)
+	}
+	if got == nil || got.ID != pointArch.ID {
+		t.Fatalf("column on live board got=%+v want id=%d", got, pointArch.ID)
+	}
+	boardDeleted := now
+	boardArch.DeleteTime = &boardDeleted
+	if _, err := db.DB.MasterDB.Table("mdl_mst_journey_board").ID(boardArch.ID).Unscoped().Cols("delete_time").Update(&boardArch); err != nil {
+		t.Fatalf("archive board: %v", err)
+	}
+	got, err = db.GetJourneyPointByShortID(ctx, shortArch, instA.ID)
+	assertColumnNotFound(t, "column on archived board", got, err)
 
 	archived := now
 	pointA.DeleteTime = &archived
