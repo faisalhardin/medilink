@@ -20,8 +20,7 @@ import (
 
 // visibleRoomDB returns room 12 of clinic 7. Every other id gets the
 // ErrorNoAffectedRow that UserJourneyDB and xorm produce for a missing,
-// other-clinic, orphan, archived, or archived-board row. 102 is a room
-// whose board is archived.
+// other-clinic, orphan, or archived row.
 type visibleRoomDB struct{ journeyRepo.JourneyDB }
 
 func (visibleRoomDB) GetServicePoint(_ context.Context, sp model.MstServicePoint) (*model.MstServicePoint, error) {

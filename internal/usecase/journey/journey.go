@@ -281,9 +281,8 @@ func (u *JourneyUC) ArchiveJourneyPoint(ctx context.Context, journeyPoint *model
 }
 
 // roomLookupErr is the only translation from "no visible room row" to the wire.
-// UserJourneyDB scopes by the JWT clinic, xorm hides archived rows, and
-// GetServicePoint requires a live board. A missing room, another clinic, an
-// orphan, an archived room, and a room on an archived board all arrive as
+// UserJourneyDB scopes by the JWT clinic and xorm hides archived rows, so a
+// missing room, another clinic, an orphan, and an archived room all arrive as
 // ErrorNoAffectedRow. They leave as one Set404 so the caller cannot tell which.
 func roomLookupErr(err error) error {
 	if errors.Is(err, constant.ErrorNoAffectedRow) || errors.Is(err, constant.ErrorRowNotFound) {
