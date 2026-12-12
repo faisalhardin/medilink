@@ -83,11 +83,15 @@ func (u *VisitUC) InsertNewVisit(ctx context.Context, req model.InsertNewVisitRe
 		return commonerr.SetNewBadRequest("patient is not found", "no patient with given uuid")
 	}
 
-	journeyPoint, err := u.JourneyDB.GetJourneyPoint(ctx, model.MstJourneyPoint{
-		ShortID: req.JourneyPointShortID,
-	})
+	journeyPoint, err := u.JourneyDB.GetJourneyPointByShortID(ctx, req.JourneyPointShortID, userDetail.InstitutionID)
 	if err != nil {
+		if errors.Is(err, constant.ErrorRowNotFound) {
+			return commonerr.Set404()
+		}
 		return errors.Wrap(err, WrapMsgInsertNewVisit)
+	}
+	if journeyPoint == nil || journeyPoint.ID == 0 {
+		return commonerr.Set404()
 	}
 
 	journeyBoard, err := u.JourneyDB.GetJourneyBoardByJourneyPoint(ctx, *journeyPoint)
@@ -469,7 +473,7 @@ func (u *VisitUC) ValidatePatientVisitExist(ctx context.Context, req ValidatePat
 	}
 
 	if req.IDTrxPatientVisit <= 0 {
-		err = commonerr.SetNewBadRequest("invalid", "no patient visit found")
+		err = commonerr.Set404()
 		return
 	}
 
@@ -481,7 +485,7 @@ func (u *VisitUC) ValidatePatientVisitExist(ctx context.Context, req ValidatePat
 		return
 	}
 	if len(visit) == 0 {
-		err = commonerr.SetNewBadRequest("invalid", "no patient visit found")
+		err = commonerr.Set404()
 		return
 	}
 
@@ -546,11 +550,17 @@ func (u *VisitUC) InsertVisitTouchpoint(ctx context.Context, req model.DtlPatien
 		return
 	}
 
-	mstJourneyPoint, err := u.JourneyDB.GetJourneyPoint(ctx, model.MstJourneyPoint{
-		ShortID: req.IDMstJourneyPoint,
-	})
+	mstJourneyPoint, err := u.JourneyDB.GetJourneyPointByShortID(ctx, req.IDMstJourneyPoint, userDetail.InstitutionID)
 	if err != nil {
+		if errors.Is(err, constant.ErrorRowNotFound) {
+			err = commonerr.Set404()
+			return
+		}
 		err = errors.Wrap(err, WrapMsgInsertVisitTouchpoint)
+		return
+	}
+	if mstJourneyPoint == nil || mstJourneyPoint.ID == 0 {
+		err = commonerr.Set404()
 		return
 	}
 
@@ -646,6 +656,12 @@ func (u *VisitUC) UpdateVisitTouchpoint(ctx context.Context, req model.DtlPatien
 }
 
 func (u *VisitUC) GetVisitTouchpoint(ctx context.Context, req model.DtlPatientVisitRequest) (dtlVisit []model.DtlPatientVisitWithShortID, err error) {
+	// GET /v1/visit-detail omits id_trx_patient_visit as 0. That stays 400.
+	// ValidatePatientVisitExist treats id <= 0 as a hidden 404.
+	if req.IDTrxPatientVisit <= 0 {
+		err = commonerr.SetNewBadRequest("invalid", "no patient visit found")
+		return
+	}
 
 	if _, err = u.ValidatePatientVisitExist(ctx, ValidatePatientVisitExistRequest{
 		IDTrxPatientVisit: req.IDTrxPatientVisit,
