@@ -402,11 +402,11 @@ func (u *JourneyUC) clinicalGuard(ctx context.Context, clinic, roomID int64, cli
 	return commonerr.RoomClearing()
 }
 
-func (u *JourneyUC) clinicalEnqueue(ctx context.Context, clinic, roomID int64, clinical bool) error {
+func (u *JourneyUC) clinicalEnqueue(ctx context.Context, clinic, roomID int64, clinical bool, jobType string) error {
 	if !clinical {
 		return nil
 	}
-	return roomLocationPort(u.RoomLocation).Enqueue(ctx, clinic, roomID, jobLocationCreate)
+	return roomLocationPort(u.RoomLocation).Enqueue(ctx, clinic, roomID, jobType)
 }
 
 func (u *JourneyUC) InsertNewServicePoint(ctx context.Context, req model.CreateRoomRequest) (room *model.Room, err error) {
@@ -458,7 +458,7 @@ func (u *JourneyUC) InsertNewServicePoint(ctx context.Context, req model.CreateR
 		return
 	}
 
-	err = u.clinicalEnqueue(ctx, userDetail.InstitutionID, row.ID, req.IsClinical)
+	err = u.clinicalEnqueue(ctx, userDetail.InstitutionID, row.ID, req.IsClinical, jobLocationCreate)
 	if err != nil {
 		err = errors.Wrap(err, WrapMsgInsertNewServicePoint)
 		return
@@ -517,25 +517,36 @@ func (u *JourneyUC) UpdateServicePoint(ctx context.Context, id int64, req model.
 		name = row.Name
 	}
 
-	err = u.clinicalGuard(ctx, userDetail.InstitutionID, id, req.IsClinical)
+	// No is_clinical column until C15. An omitted flag keeps the in-memory value, still runs Clearing, and does not enqueue.
+	stored := row.IsClinical
+	guardClinical := true
+	enqueue := false
+	if req.IsClinical != nil {
+		stored = *req.IsClinical
+		guardClinical = stored
+		enqueue = stored
+	}
+
+	err = u.clinicalGuard(ctx, userDetail.InstitutionID, id, guardClinical)
 	if err != nil {
 		err = errors.Wrap(err, WrapMsgUpdateServicePoint)
 		return
 	}
 
-	err = u.JourneyDB.UpdateServicePoint(ctx, &model.MstServicePoint{ID: id, Name: name})
+	err = u.JourneyDB.UpdateServicePoint(ctx, &model.MstServicePoint{ID: id, Name: name, IsClinical: stored})
 	if err != nil {
 		err = errors.Wrap(roomWriteErr(err), WrapMsgUpdateServicePoint)
 		return
 	}
 
-	err = u.clinicalEnqueue(ctx, userDetail.InstitutionID, id, req.IsClinical)
+	err = u.clinicalEnqueue(ctx, userDetail.InstitutionID, id, enqueue, jobLocationUpdate)
 	if err != nil {
 		err = errors.Wrap(err, WrapMsgUpdateServicePoint)
 		return
 	}
 
 	row.Name = name
+	row.IsClinical = stored
 	rooms, err := u.toRooms(ctx, []model.MstServicePoint{*row})
 	if err != nil {
 		err = errors.Wrap(err, WrapMsgUpdateServicePoint)

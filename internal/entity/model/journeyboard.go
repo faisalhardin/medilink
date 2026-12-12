@@ -71,6 +71,9 @@ type MstServicePoint struct {
 	CreateTime time.Time  `xorm:"'create_time' created" json:"create_time"`
 	UpdateTime time.Time  `xorm:"'update_time' updated" json:"update_time"`
 	DeleteTime *time.Time `xorm:"'delete_time' deleted" json:"-" `
+
+	// IsClinical lives on the row in memory. There is no column until C15, so xorm must not write it.
+	IsClinical bool `xorm:"-" json:"is_clinical"`
 }
 
 // CreateRoomRequest is a new room. The clinic comes from the session.
@@ -81,9 +84,10 @@ type CreateRoomRequest struct {
 }
 
 // RenameRoomRequest changes a room. A nil Name keeps the stored name.
+// A nil IsClinical keeps the stored clinical flag.
 type RenameRoomRequest struct {
 	Name       *string `json:"name"`
-	IsClinical bool    `json:"is_clinical"`
+	IsClinical *bool   `json:"is_clinical"`
 }
 
 type SyncStatus string
