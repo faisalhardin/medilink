@@ -337,6 +337,7 @@ func TestUpdateServicePointClinicalFlag(t *testing.T) {
 	}{
 		// Placeholder until C15: the fake DB is seeded with true, so this keep is not a stored round-trip.
 		{name: "omit", stored: true, want: true},
+		// TODO(C15): true to false enqueues nothing today. Change wantJobs to location_inactivate, chosen from stored is_clinical.
 		{name: "false", stored: true, flag: boolPtr(false), want: false},
 		{name: "true", stored: false, flag: boolPtr(true), want: true, wantJobs: []string{jobLocationUpdate}},
 	}

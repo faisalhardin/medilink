@@ -518,6 +518,7 @@ func (u *JourneyUC) UpdateServicePoint(ctx context.Context, id int64, req model.
 	}
 
 	// No is_clinical column until C15. An omitted flag keeps the in-memory value, still runs Clearing, and does not enqueue.
+	// TODO(C15): true to false must enqueue location_inactivate. Choose the job from stored is_clinical, not the request: location_create when there is no Location, location_update when there is one. TestUpdateServicePointClinicalFlag "false" pins today's no-job behavior.
 	stored := row.IsClinical
 	guardClinical := true
 	enqueue := false
