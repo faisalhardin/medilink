@@ -335,6 +335,7 @@ func TestUpdateServicePointClinicalFlag(t *testing.T) {
 		want     bool
 		wantJobs []string
 	}{
+		// Placeholder until C15: the fake DB is seeded with true, so this keep is not a stored round-trip.
 		{name: "omit", stored: true, want: true},
 		{name: "false", stored: true, flag: boolPtr(false), want: false},
 		{name: "true", stored: false, flag: boolPtr(true), want: true, wantJobs: []string{jobLocationUpdate}},
