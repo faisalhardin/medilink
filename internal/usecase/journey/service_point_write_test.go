@@ -92,6 +92,8 @@ func (l *lockedLocation) Enqueue(_ context.Context, _, room int64, job string) e
 
 func clinicPtr(id int64) *int64 { return &id }
 
+func boolPtr(v bool) *bool { return &v }
+
 func clinicContext(id *int64) context.Context {
 	if id == nil {
 		return context.Background()
@@ -228,6 +230,9 @@ func TestInsertNewServicePointWrite(t *testing.T) {
 			if len(tt.queue) > 0 && (len(tt.loc.jobs) != 1 || tt.loc.jobs[0] != jobLocationCreate) {
 				t.Fatalf("jobs %v", tt.loc.jobs)
 			}
+			if tt.name == "clinical unlocked" && tt.loc != nil {
+				t.Logf("create stored flag request=%t jobs %v", tt.req.IsClinical, tt.loc.jobs)
+			}
 		})
 	}
 }
@@ -264,11 +269,11 @@ func TestUpdateServicePointWrite(t *testing.T) {
 		{name: "omitted name keeps stored", clinic: clinic, id: 12, req: model.RenameRoomRequest{}, row: row, gets: 1, updates: 1, updated: &model.MstServicePoint{ID: 12, Name: "Poli"}, roomName: "Poli"},
 		{name: "hidden room", clinic: clinic, id: 99, req: model.RenameRoomRequest{Name: &spaced}, getErr: hidden, gets: 1, wantErr: commonerr.Set404()},
 		{name: "trim", clinic: clinic, id: 12, req: model.RenameRoomRequest{Name: &spaced}, row: row, gets: 1, updates: 1, updated: &model.MstServicePoint{ID: 12, Name: "X"}, roomName: "X"},
-		{name: "23505 name taken", clinic: clinic, id: 12, req: model.RenameRoomRequest{Name: &spaced, IsClinical: true}, row: row, updErr: taken, loc: &lockedLocation{}, gets: 1, updates: 1, wantErr: commonerr.RoomNameTaken()},
-		{name: "23505 other constraint", clinic: clinic, id: 12, req: model.RenameRoomRequest{Name: &spaced, IsClinical: true}, row: row, updErr: otherUnique, loc: &lockedLocation{}, gets: 1, updates: 1, reject409: true},
+		{name: "23505 name taken", clinic: clinic, id: 12, req: model.RenameRoomRequest{Name: &spaced, IsClinical: boolPtr(true)}, row: row, updErr: taken, loc: &lockedLocation{}, gets: 1, updates: 1, wantErr: commonerr.RoomNameTaken()},
+		{name: "23505 other constraint", clinic: clinic, id: 12, req: model.RenameRoomRequest{Name: &spaced, IsClinical: boolPtr(true)}, row: row, updErr: otherUnique, loc: &lockedLocation{}, gets: 1, updates: 1, reject409: true},
 		{name: "update misses row", clinic: clinic, id: 12, req: model.RenameRoomRequest{Name: &spaced}, row: row, updErr: hidden, gets: 1, updates: 1, wantErr: commonerr.Set404()},
-		{name: "clinical locked", clinic: clinic, id: 12, req: model.RenameRoomRequest{Name: &spaced, IsClinical: true}, row: row, loc: &lockedLocation{locked: true}, gets: 1, wantErr: commonerr.RoomClearing()},
-		{name: "clinical unlocked", clinic: clinic, id: 12, req: model.RenameRoomRequest{Name: &spaced, IsClinical: true}, row: row, loc: &lockedLocation{}, gets: 1, updates: 1, updated: &model.MstServicePoint{ID: 12, Name: "X"}, roomName: "X", queue: []int64{12}},
+		{name: "clinical locked", clinic: clinic, id: 12, req: model.RenameRoomRequest{Name: &spaced, IsClinical: boolPtr(true)}, row: row, loc: &lockedLocation{locked: true}, gets: 1, wantErr: commonerr.RoomClearing()},
+		{name: "clinical unlocked", clinic: clinic, id: 12, req: model.RenameRoomRequest{Name: &spaced, IsClinical: boolPtr(true)}, row: row, loc: &lockedLocation{}, gets: 1, updates: 1, updated: &model.MstServicePoint{ID: 12, Name: "X", IsClinical: true}, roomName: "X", queue: []int64{12}},
 		{name: "no session", id: 12, req: model.RenameRoomRequest{Name: &spaced}, wantErr: commonerr.SetNewUnauthorizedAPICall()},
 		{name: "clinic 0", clinic: clinicPtr(0), id: 12, req: model.RenameRoomRequest{Name: &spaced}, wantErr: commonerr.Set404()},
 	}
@@ -313,9 +318,63 @@ func TestUpdateServicePointWrite(t *testing.T) {
 			if tt.loc != nil && !sameIDs(tt.loc.enqueued, tt.queue) {
 				t.Fatalf("enqueued %v want %v", tt.loc.enqueued, tt.queue)
 			}
-			if len(tt.queue) > 0 && (len(tt.loc.jobs) != 1 || tt.loc.jobs[0] != jobLocationCreate) {
+			if len(tt.queue) > 0 && (len(tt.loc.jobs) != 1 || tt.loc.jobs[0] != jobLocationUpdate) {
 				t.Fatalf("jobs %v", tt.loc.jobs)
 			}
 		})
 	}
+}
+
+func TestUpdateServicePointClinicalFlag(t *testing.T) {
+	clinic := clinicPtr(7)
+	name := "X"
+	cases := []struct {
+		name     string
+		stored   bool
+		flag     *bool
+		want     bool
+		wantJobs []string
+	}{
+		// Placeholder until C15: the fake DB is seeded with true, so this keep is not a stored round-trip.
+		{name: "omit", stored: true, want: true},
+		// TODO(C15): true to false enqueues nothing today. Change wantJobs to location_inactivate, chosen from stored is_clinical.
+		{name: "false", stored: true, flag: boolPtr(false), want: false},
+		{name: "true", stored: false, flag: boolPtr(true), want: true, wantJobs: []string{jobLocationUpdate}},
+	}
+
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			loc := &lockedLocation{}
+			db := &writeDB{row: &model.MstServicePoint{
+				ID: 12, Name: "Poli", IDMstBoard: 3, IDMstInstitution: 7, IsClinical: tt.stored,
+			}}
+			uc := &JourneyUC{JourneyDB: db, RoomLocation: loc}
+			_, err := uc.UpdateServicePoint(clinicContext(clinic), 12, model.RenameRoomRequest{
+				Name: &name, IsClinical: tt.flag,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := false
+			if db.updated != nil {
+				got = db.updated.IsClinical
+			}
+			t.Logf("rename %s stored %t jobs %v", tt.name, got, loc.jobs)
+			if db.updated == nil || got != tt.want || !sameJobs(loc.jobs, tt.wantJobs) {
+				t.Fatalf("stored %t jobs %v", got, loc.jobs)
+			}
+		})
+	}
+}
+
+func sameJobs(got, want []string) bool {
+	if len(got) != len(want) {
+		return false
+	}
+	for i := range got {
+		if got[i] != want[i] {
+			return false
+		}
+	}
+	return true
 }
