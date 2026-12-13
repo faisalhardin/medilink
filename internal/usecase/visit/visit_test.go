@@ -284,10 +284,18 @@ func TestUpdatePatientVisit_OtherInstitutionStaysOnExistingPath(t *testing.T) {
 }
 
 func TestRejectIfCompensationLocked_MissingVisitReturns404(t *testing.T) {
-	db := &lockPatientDB{}
-	uc := &VisitUC{PatientDB: db}
-	err := uc.UpsertVisitProduct(adminCtx(), model.UpsertTrxVisitProductRequest{IDTrxPatientVisit: testVisitID})
-	assertRoomErr(t, err, 404, "404")
+	missing := &VisitUC{PatientDB: &lockPatientDB{}}
+	assertRoomErr(t, missing.rejectIfCompensationLocked(adminCtx(), testInstitutionID, testVisitID), 404, "404")
+
+	foreign := lockedVisitRow()
+	foreign.IDMstInstitution = testInstitutionID + 1
+	other := &VisitUC{PatientDB: &lockPatientDB{visit: foreign}}
+	assertRoomErr(t, other.rejectIfCompensationLocked(adminCtx(), testInstitutionID, testVisitID), 404, "404")
+
+	own := &VisitUC{PatientDB: &lockPatientDB{visit: openVisitRow()}}
+	if err := own.rejectIfCompensationLocked(adminCtx(), testInstitutionID, testVisitID); err != nil {
+		t.Fatalf("own unlocked visit returned %v", err)
+	}
 }
 
 func TestArchivePatientVisit_LockedAndUnlocked(t *testing.T) {

@@ -52,6 +52,7 @@ type wireVisitDB struct {
 	detailClinic  int64
 	foreignNotes  bool
 	touchpointID  int64
+	noJourney     bool
 	productWrites int
 	stock         int64
 }
@@ -95,12 +96,16 @@ func (d *wireVisitDB) GetDtlPatientVisit(_ context.Context, p model.GetDtlPatien
 		return nil, nil
 	}
 	d.foreignNotes = d.visit.IDMstInstitution != wireClinicID
-	return []model.DtlPatientVisitWithShortID{{
-		DtlPatientVisit: model.DtlPatientVisit{
-			IDTrxPatientVisit: d.visit.ID,
-			Notes:             []byte(`{"secret":"foreign-notes"}`),
-		},
-	}}, nil
+	row := model.DtlPatientVisit{
+		ID:                d.touchpointID,
+		IDTrxPatientVisit: d.visit.ID,
+		IDMstJourneyPoint: 7,
+		Notes:             []byte(`{"secret":"foreign-notes"}`),
+	}
+	if d.noJourney {
+		row.IDMstJourneyPoint = 0
+	}
+	return []model.DtlPatientVisitWithShortID{{DtlPatientVisit: row}}, nil
 }
 
 func (d *wireVisitDB) GetTrxVisitProduct(context.Context, model.GetVisitProductRequest) ([]model.TrxVisitProduct, error) {
@@ -370,6 +375,21 @@ func TestHiddenVisit404Wire(t *testing.T) {
 		printWire(t, "POST /v1/visit/product other clinic touchpoint", rec, notFound)
 		if db.productWrites != 0 || db.stock != 10 {
 			t.Fatalf("foreign touchpoint wrote products=%d stock=%d", db.productWrites, db.stock)
+		}
+	})
+
+	t.Run("product own clinic touchpoint without journey point", func(t *testing.T) {
+		db := &wireVisitDB{visit: ownVisit(), touchpointID: 9, noJourney: true, stock: 10}
+		h := &PatientHandler{VisitUC: wireUC(db, nil)}
+		rec := httptest.NewRecorder()
+		body := `{"visit_id":100,"patient_visit_detail":9,"products":[{"id":1,"quantity":2}]}`
+		h.InsertVisitProduct(rec, wireReq(http.MethodPost, "/v1/visit/product", body, ""))
+		fmt.Printf("WIRE POST /v1/visit/product own clinic touchpoint without journey point status=%d body=%s\n", rec.Code, rec.Body.Bytes())
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status %d body %s", rec.Code, rec.Body.Bytes())
+		}
+		if db.productWrites != 1 {
+			t.Fatalf("product writes %d", db.productWrites)
 		}
 	})
 

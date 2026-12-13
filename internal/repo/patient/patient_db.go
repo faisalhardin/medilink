@@ -450,7 +450,7 @@ func (c *Conn) GetDtlPatientVisit(ctx context.Context, params model.GetDtlPatien
 	}
 
 	err = session.Alias("mdpv").
-		Join(database.SQLInner, "mdl_mst_journey_point mmjp", "mmjp.id = mdpv.id_mst_journey_point").
+		Join(database.SQLLeft, "mdl_mst_journey_point mmjp", "mmjp.id = mdpv.id_mst_journey_point").
 		Select("mdpv.*, mmjp.short_id").
 		Find(&dtlPatientVisit)
 	if err != nil {
