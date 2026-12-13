@@ -11,6 +11,7 @@ import (
 
 	"github.com/faisalhardin/medilink/internal/entity/constant"
 	"github.com/faisalhardin/medilink/internal/entity/model"
+	institutionrepo "github.com/faisalhardin/medilink/internal/entity/repo/institution"
 	journeyrepo "github.com/faisalhardin/medilink/internal/entity/repo/journey"
 	patientrepo "github.com/faisalhardin/medilink/internal/entity/repo/patient"
 	"github.com/faisalhardin/medilink/internal/library/common/commonerr"
@@ -45,11 +46,14 @@ func (wireTx) Finish(*xorm.Session, *error)                 {}
 
 type wireVisitDB struct {
 	patientrepo.PatientDB
-	visit        model.TrxPatientVisit
-	recorded     *model.TrxPatientVisit
-	detail       *model.DtlPatientVisit
-	detailClinic int64
-	foreignNotes bool
+	visit         model.TrxPatientVisit
+	recorded      *model.TrxPatientVisit
+	detail        *model.DtlPatientVisit
+	detailClinic  int64
+	foreignNotes  bool
+	touchpointID  int64
+	productWrites int
+	stock         int64
 }
 
 func (d *wireVisitDB) GetPatients(context.Context, model.GetPatientParams) ([]model.MstPatientInstitution, error) {
@@ -84,6 +88,12 @@ func (d *wireVisitDB) GetDtlPatientVisit(_ context.Context, p model.GetDtlPatien
 	if p.IDMstInstitution != d.visit.IDMstInstitution {
 		return nil, nil
 	}
+	if len(p.IDs) > 0 && (d.touchpointID == 0 || p.IDs[0] != d.touchpointID) {
+		return nil, nil
+	}
+	if len(p.IDsTrxPatientVisit) > 0 && p.IDsTrxPatientVisit[0] != d.visit.ID {
+		return nil, nil
+	}
 	d.foreignNotes = d.visit.IDMstInstitution != wireClinicID
 	return []model.DtlPatientVisitWithShortID{{
 		DtlPatientVisit: model.DtlPatientVisit{
@@ -95,6 +105,30 @@ func (d *wireVisitDB) GetDtlPatientVisit(_ context.Context, p model.GetDtlPatien
 
 func (d *wireVisitDB) GetTrxVisitProduct(context.Context, model.GetVisitProductRequest) ([]model.TrxVisitProduct, error) {
 	return nil, nil
+}
+
+func (d *wireVisitDB) UpsertTrxVisitProduct(context.Context, *model.TrxVisitProduct) error {
+	d.productWrites++
+	return nil
+}
+
+func (d *wireVisitDB) InsertTrxVisitProduct(context.Context, *model.TrxVisitProduct) error {
+	d.productWrites++
+	return nil
+}
+
+type wireInstitution struct {
+	institutionrepo.InstitutionDB
+	db *wireVisitDB
+}
+
+func (w wireInstitution) FindTrxInstitutionProductJoinStockByParams(context.Context, model.FindTrxInstitutionProductParams) ([]model.GetInstitutionProductResponse, error) {
+	return []model.GetInstitutionProductResponse{{ID: 1, Name: "gauze", Quantity: w.db.stock, IsItem: true, Price: 1, UnitType: "pcs"}}, nil
+}
+
+func (w wireInstitution) UpdateDtlInstitutionProductStock(_ context.Context, stock *model.DtlInstitutionProductStock) error {
+	w.db.stock = stock.Quantity
+	return nil
 }
 
 type wireJourney struct {
@@ -127,9 +161,10 @@ func (j wireJourney) LockRoomShare(_ context.Context, clinicID, roomID int64) (*
 
 func wireUC(db *wireVisitDB, rooms []model.PickerRoom) *visituc.VisitUC {
 	return &visituc.VisitUC{
-		PatientDB:   db,
-		JourneyDB:   wireJourney{miss: map[string]struct{}{"nosuchxx": {}}, rooms: rooms},
-		Transaction: wireTx{},
+		PatientDB:       db,
+		JourneyDB:       wireJourney{miss: map[string]struct{}{"nosuchxx": {}}, rooms: rooms},
+		InstitutionRepo: wireInstitution{db: db},
+		Transaction:     wireTx{},
 	}
 }
 
@@ -307,6 +342,34 @@ func TestHiddenVisit404Wire(t *testing.T) {
 		printWire(t, "GET /v1/visit-detail/4 without id_trx_patient_visit", rec, missBody)
 		if bytes.Equal(rec.Body.Bytes(), mustWire(t, notFound)) {
 			t.Fatal("missing visit id on GET /v1/visit-detail returned 404")
+		}
+	})
+
+	t.Run("product other clinic visit", func(t *testing.T) {
+		db := &wireVisitDB{
+			visit:        model.TrxPatientVisit{ID: wireVisitID, IDMstInstitution: wireClinicID + 1},
+			touchpointID: 9,
+			stock:        10,
+		}
+		h := &PatientHandler{VisitUC: wireUC(db, nil)}
+		rec := httptest.NewRecorder()
+		body := `{"visit_id":100,"patient_visit_detail":9,"products":[{"id":1,"quantity":2}]}`
+		h.InsertVisitProduct(rec, wireReq(http.MethodPost, "/v1/visit/product", body, ""))
+		printWire(t, "POST /v1/visit/product other clinic visit", rec, notFound)
+		if db.productWrites != 0 || db.stock != 10 {
+			t.Fatalf("foreign visit wrote products=%d stock=%d", db.productWrites, db.stock)
+		}
+	})
+
+	t.Run("product other clinic touchpoint", func(t *testing.T) {
+		db := &wireVisitDB{visit: ownVisit(), touchpointID: 9, stock: 10}
+		h := &PatientHandler{VisitUC: wireUC(db, nil)}
+		rec := httptest.NewRecorder()
+		body := `{"visit_id":100,"patient_visit_detail":88,"products":[{"id":1,"quantity":2}]}`
+		h.InsertVisitProduct(rec, wireReq(http.MethodPost, "/v1/visit/product", body, ""))
+		printWire(t, "POST /v1/visit/product other clinic touchpoint", rec, notFound)
+		if db.productWrites != 0 || db.stock != 10 {
+			t.Fatalf("foreign touchpoint wrote products=%d stock=%d", db.productWrites, db.stock)
 		}
 	})
 

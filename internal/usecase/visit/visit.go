@@ -514,7 +514,7 @@ func (u *VisitUC) rejectIfCompensationLocked(ctx context.Context, institutionID,
 		return err
 	}
 	if visit.ID == 0 || visit.IDMstInstitution != institutionID {
-		return nil
+		return commonerr.Set404()
 	}
 	return RejectIfLocked(visit.CompensationLockedAt)
 }
@@ -630,7 +630,7 @@ func (u *VisitUC) UpdateVisitTouchpoint(ctx context.Context, req model.DtlPatien
 	}
 
 	if len(oldPatientVisits) == 0 {
-		err = commonerr.SetNewBadRequest("invalid", "no patient visit found")
+		err = commonerr.Set404()
 		return
 	}
 
@@ -840,10 +840,26 @@ func (u *VisitUC) InsertVisitProduct(ctx context.Context, req model.InsertTrxVis
 }
 
 func (u *VisitUC) UpsertVisitProduct(ctx context.Context, req model.UpsertTrxVisitProductRequest) (err error) {
-	userDetail, found := auth.GetUserDetailFromCtx(ctx)
-	if !found {
-		err = commonerr.SetNewUnauthorizedAPICall()
+	userDetail, err := u.ValidatePatientVisitExist(ctx, ValidatePatientVisitExistRequest{
+		IDTrxPatientVisit: req.IDTrxPatientVisit,
+	})
+	if err != nil {
 		return
+	}
+	if req.IDDtlPatientVisit > 0 {
+		details, detailErr := u.PatientDB.GetDtlPatientVisit(ctx, model.GetDtlPatientVisitParams{
+			IDs:                []int64{req.IDDtlPatientVisit},
+			IDsTrxPatientVisit: []int64{req.IDTrxPatientVisit},
+			IDMstInstitution:   userDetail.InstitutionID,
+		})
+		if detailErr != nil {
+			err = detailErr
+			return
+		}
+		if len(details) == 0 {
+			err = commonerr.Set404()
+			return
+		}
 	}
 	if err = u.rejectIfCompensationLocked(ctx, userDetail.InstitutionID, req.IDTrxPatientVisit); err != nil {
 		return

@@ -277,10 +277,17 @@ func TestUpdatePatientVisit_OtherInstitutionStaysOnExistingPath(t *testing.T) {
 	db := &lockPatientDB{visit: other}
 	uc := &VisitUC{PatientDB: db}
 	err := uc.UpdatePatientVisit(adminCtx(), model.UpdatePatientVisitRequest{ID: testVisitID})
-	assertNotLockError(t, err)
-	if !db.updatedVisit {
-		t.Fatal("a visit outside the caller institution left the existing update path")
+	assertRoomErr(t, err, 404, "404")
+	if db.updatedVisit {
+		t.Fatal("a visit outside the caller institution was updated")
 	}
+}
+
+func TestRejectIfCompensationLocked_MissingVisitReturns404(t *testing.T) {
+	db := &lockPatientDB{}
+	uc := &VisitUC{PatientDB: db}
+	err := uc.UpsertVisitProduct(adminCtx(), model.UpsertTrxVisitProductRequest{IDTrxPatientVisit: testVisitID})
+	assertRoomErr(t, err, 404, "404")
 }
 
 func TestArchivePatientVisit_LockedAndUnlocked(t *testing.T) {
