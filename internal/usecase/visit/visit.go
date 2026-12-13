@@ -175,6 +175,7 @@ func (u *VisitUC) GetPatientVisitDetail(ctx context.Context, req model.GetPatien
 	g.Go(func() error {
 		dtlVisit, err := u.PatientDB.GetDtlPatientVisit(ctxWithCancel, model.GetDtlPatientVisitParams{
 			IDsTrxPatientVisit: []int64{req.IDPatientVisit},
+			IDMstInstitution:   userDetail.InstitutionID,
 		})
 		if err != nil {
 			return errors.Wrap(err, WrapMsgGetPatientVisits)
@@ -201,6 +202,8 @@ func (u *VisitUC) GetPatientVisitDetail(ctx context.Context, req model.GetPatien
 	}
 
 	if visitDetail.ID == 0 {
+		visitDetail = model.GetPatientVisitDetailResponse{}
+		err = commonerr.Set404()
 		return
 	}
 
@@ -298,6 +301,7 @@ func (u *VisitUC) ListPatientVisitDetailed(ctx context.Context, req model.GetPat
 
 	dtlVisits, err := u.PatientDB.GetDtlPatientVisit(ctx, model.GetDtlPatientVisitParams{
 		IDsTrxPatientVisit: visitIDs,
+		IDMstInstitution:   userDetail.InstitutionID,
 	})
 	if err != nil {
 		err = errors.Wrap(err, WrapMsgGetPatientVisits)
@@ -607,7 +611,7 @@ func (u *VisitUC) UpdateVisitTouchpoint(ctx context.Context, req model.DtlPatien
 		return
 	}
 
-	queryParams := model.GetDtlPatientVisitParams{}
+	queryParams := model.GetDtlPatientVisitParams{IDMstInstitution: userDetail.InstitutionID}
 
 	if req.ID > 0 {
 		queryParams.IDs = []int64{req.ID}
@@ -663,9 +667,10 @@ func (u *VisitUC) GetVisitTouchpoint(ctx context.Context, req model.DtlPatientVi
 		return
 	}
 
-	if _, err = u.ValidatePatientVisitExist(ctx, ValidatePatientVisitExistRequest{
+	userDetail, err := u.ValidatePatientVisitExist(ctx, ValidatePatientVisitExistRequest{
 		IDTrxPatientVisit: req.IDTrxPatientVisit,
-	}); err != nil {
+	})
+	if err != nil {
 		err = errors.Wrap(err, WrapMsgGetVisitTouchpoint)
 		return
 	}
@@ -673,6 +678,7 @@ func (u *VisitUC) GetVisitTouchpoint(ctx context.Context, req model.DtlPatientVi
 	dtlVisit, err = u.PatientDB.GetDtlPatientVisit(ctx, model.GetDtlPatientVisitParams{
 		IDs:                []int64{req.ID},
 		IDsTrxPatientVisit: []int64{req.IDTrxPatientVisit},
+		IDMstInstitution:   userDetail.InstitutionID,
 	})
 	if err != nil {
 		err = errors.Wrap(err, WrapMsgGetVisitTouchpoint)
@@ -711,14 +717,15 @@ func (u *VisitUC) InsertVisitProduct(ctx context.Context, req model.InsertTrxVis
 	// Validate that the specified patient visit detail exists
 	// This ensures we're adding products to a valid visit
 	dtlPatientVisit, err := u.PatientDB.GetDtlPatientVisit(ctx, model.GetDtlPatientVisitParams{
-		IDs: []int64{req.IDDtlPatientVisit},
+		IDs:              []int64{req.IDDtlPatientVisit},
+		IDMstInstitution: userDetail.InstitutionID,
 	})
 	if err != nil {
 		err = errors.Wrap(err, WrapMsgInsertVisitProduct)
 		return
 	}
 	if len(dtlPatientVisit) == 0 {
-		err = commonerr.SetNoVisitDetailError()
+		err = commonerr.Set404()
 		return
 	}
 	if err = u.rejectIfCompensationLocked(ctx, userDetail.InstitutionID, dtlPatientVisit[0].IDTrxPatientVisit); err != nil {

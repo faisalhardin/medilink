@@ -129,15 +129,16 @@ func (c *JourneyDB) GetJourneyBoardByParams(ctx context.Context, params model.Ms
 }
 
 func (c *JourneyDB) GetJourneyBoardByJourneyPoint(ctx context.Context, journeyPoint model.MstJourneyPoint) (resp model.MstJourneyBoard, err error) {
+	if journeyPoint.ID <= 0 && journeyPoint.ShortID == "" {
+		err = errors.New("missing journey point id or short id")
+		return
+	}
 	session := c.session(ctx).Table(database.MstJourneyBoardTable)
 
 	if journeyPoint.ID > 0 {
 		session.Where("mmjp.id = ?", journeyPoint.ID)
-	} else if journeyPoint.ShortID != "" {
-		session.Where("mmjp.short_id = ?", journeyPoint.ShortID)
 	} else {
-		err = errors.New("missing journey point id or short id")
-		return
+		session.Where("mmjp.short_id = ?", journeyPoint.ShortID)
 	}
 	found, err := session.Alias("mmjb").
 		Join(database.SQLInner, "mdl_mst_journey_point mmjp", "mmjb.id = mmjp.id_mst_journey_board and mmjp.delete_time is null and mmjb.delete_time is null").

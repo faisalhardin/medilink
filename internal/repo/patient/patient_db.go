@@ -422,6 +422,10 @@ func (c *Conn) GetDtlPatientVisit(ctx context.Context, params model.GetDtlPatien
 	dtlPatientVisit = []model.DtlPatientVisitWithShortID{}
 
 	session := c.DB.SlaveDB.Table(model.DtlPatientVisitTableName)
+	if params.IDMstInstitution > 0 {
+		session.Join(database.SQLInner, model.TrxPatientVisitTableName+" mtpv", "mtpv.id = mdpv.id_trx_patient_visit").
+			Where("mtpv.id_mst_institution = ?", params.IDMstInstitution)
+	}
 	if len(params.IDsTrxPatientVisit) > 0 {
 		session.Where("mdpv.id_trx_patient_visit = any(?)", pq.Array(params.IDsTrxPatientVisit))
 	}

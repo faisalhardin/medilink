@@ -159,6 +159,40 @@ func TestUpsertVisitProduct_UnlockedVisitIsNotLockError(t *testing.T) {
 	assertNotLockError(t, err)
 }
 
+type foreignDetailDB struct {
+	lockPatientDB
+	clinic int64
+	wrote  bool
+}
+
+func (d *foreignDetailDB) GetDtlPatientVisit(_ context.Context, p model.GetDtlPatientVisitParams) ([]model.DtlPatientVisitWithShortID, error) {
+	d.clinic = p.IDMstInstitution
+	if p.IDMstInstitution != testInstitutionID+1 {
+		return nil, nil
+	}
+	return []model.DtlPatientVisitWithShortID{{
+		DtlPatientVisit: model.DtlPatientVisit{ID: 9, IDTrxPatientVisit: testVisitID},
+	}}, nil
+}
+
+func (d *foreignDetailDB) InsertTrxVisitProduct(context.Context, *model.TrxVisitProduct) error {
+	d.wrote = true
+	return nil
+}
+
+func TestInsertVisitProduct_ForeignTouchpointWritesNothing(t *testing.T) {
+	db := &foreignDetailDB{lockPatientDB: lockPatientDB{visit: openVisitRow()}}
+	uc := &VisitUC{PatientDB: db}
+	err := uc.InsertVisitProduct(adminCtx(), model.InsertTrxVisitProductRequest{IDDtlPatientVisit: 9})
+	assertRoomErr(t, err, 404, "404")
+	if db.clinic != testInstitutionID {
+		t.Fatalf("lookup clinic %d", db.clinic)
+	}
+	if db.wrote {
+		t.Fatal("foreign touchpoint wrote a product")
+	}
+}
+
 func TestInsertVisitProduct_LockedVisitDoesNotInsert(t *testing.T) {
 	db := &lockPatientDB{visit: lockedVisitRow()}
 	uc := &VisitUC{PatientDB: db}

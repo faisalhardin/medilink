@@ -45,9 +45,11 @@ func (wireTx) Finish(*xorm.Session, *error)                 {}
 
 type wireVisitDB struct {
 	patientrepo.PatientDB
-	visit    model.TrxPatientVisit
-	recorded *model.TrxPatientVisit
-	detail   *model.DtlPatientVisit
+	visit        model.TrxPatientVisit
+	recorded     *model.TrxPatientVisit
+	detail       *model.DtlPatientVisit
+	detailClinic int64
+	foreignNotes bool
 }
 
 func (d *wireVisitDB) GetPatients(context.Context, model.GetPatientParams) ([]model.MstPatientInstitution, error) {
@@ -75,6 +77,24 @@ func (d *wireVisitDB) InsertDtlPatientVisit(_ context.Context, detail *model.Dtl
 	copied := *detail
 	d.detail = &copied
 	return nil
+}
+
+func (d *wireVisitDB) GetDtlPatientVisit(_ context.Context, p model.GetDtlPatientVisitParams) ([]model.DtlPatientVisitWithShortID, error) {
+	d.detailClinic = p.IDMstInstitution
+	if p.IDMstInstitution != d.visit.IDMstInstitution {
+		return nil, nil
+	}
+	d.foreignNotes = d.visit.IDMstInstitution != wireClinicID
+	return []model.DtlPatientVisitWithShortID{{
+		DtlPatientVisit: model.DtlPatientVisit{
+			IDTrxPatientVisit: d.visit.ID,
+			Notes:             []byte(`{"secret":"foreign-notes"}`),
+		},
+	}}, nil
+}
+
+func (d *wireVisitDB) GetTrxVisitProduct(context.Context, model.GetVisitProductRequest) ([]model.TrxVisitProduct, error) {
+	return nil, nil
 }
 
 type wireJourney struct {
@@ -255,6 +275,28 @@ func TestHiddenVisit404Wire(t *testing.T) {
 		h.UpdatePatientVisit(rec, wireReq(http.MethodPut, "/v1/visit/100", `{"journey_point_id":"nosuchxx"}`, "100"))
 		printWire(t, "PUT /v1/visit/100 unknown column", rec, notFound)
 		assertNoColumnWrite(t, db)
+	})
+
+	t.Run("GET other clinic", func(t *testing.T) {
+		db := &wireVisitDB{visit: model.TrxPatientVisit{ID: wireVisitID, IDMstInstitution: wireClinicID + 1}}
+		h := &PatientHandler{VisitUC: wireUC(db, nil)}
+		rec := httptest.NewRecorder()
+		h.GetPatientVisits(rec, wireReq(http.MethodGet, "/v1/visit/100", "", "100"))
+		printWire(t, "GET /v1/visit/100 other clinic", rec, notFound)
+		if db.detailClinic != wireClinicID {
+			t.Fatalf("touchpoint lookup clinic %d", db.detailClinic)
+		}
+		if db.foreignNotes || bytes.Contains(rec.Body.Bytes(), []byte("foreign-notes")) {
+			t.Fatal("other clinic touchpoints leaked")
+		}
+	})
+
+	t.Run("GET missing", func(t *testing.T) {
+		db := &wireVisitDB{visit: ownVisit()}
+		h := &PatientHandler{VisitUC: wireUC(db, nil)}
+		rec := httptest.NewRecorder()
+		h.GetPatientVisits(rec, wireReq(http.MethodGet, "/v1/visit/999", "", "999"))
+		printWire(t, "GET /v1/visit/999 missing", rec, notFound)
 	})
 
 	t.Run("GET /v1/visit-detail without visit id", func(t *testing.T) {
