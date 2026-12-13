@@ -3,6 +3,7 @@ package patient
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -11,9 +12,12 @@ import (
 
 	"github.com/faisalhardin/medilink/internal/entity/constant"
 	"github.com/faisalhardin/medilink/internal/entity/model"
+	anamnesarepo "github.com/faisalhardin/medilink/internal/entity/repo/anamnesa"
+	diagnosisrepo "github.com/faisalhardin/medilink/internal/entity/repo/diagnosis"
 	institutionrepo "github.com/faisalhardin/medilink/internal/entity/repo/institution"
 	journeyrepo "github.com/faisalhardin/medilink/internal/entity/repo/journey"
 	patientrepo "github.com/faisalhardin/medilink/internal/entity/repo/patient"
+	procedurerepo "github.com/faisalhardin/medilink/internal/entity/repo/procedure"
 	"github.com/faisalhardin/medilink/internal/library/common/commonerr"
 	commonwriter "github.com/faisalhardin/medilink/internal/library/common/writer"
 	"github.com/faisalhardin/medilink/internal/library/middlewares/auth"
@@ -102,10 +106,30 @@ func (d *wireVisitDB) GetDtlPatientVisit(_ context.Context, p model.GetDtlPatien
 		IDMstJourneyPoint: 7,
 		Notes:             []byte(`{"secret":"foreign-notes"}`),
 	}
+	shortID := "jp"
 	if d.noJourney {
 		row.IDMstJourneyPoint = 0
+		shortID = ""
 	}
-	return []model.DtlPatientVisitWithShortID{{DtlPatientVisit: row}}, nil
+	return []model.DtlPatientVisitWithShortID{{DtlPatientVisit: row, ShortIDMstJourneyPoint: shortID}}, nil
+}
+
+type wireAnamnesa struct{ anamnesarepo.AnamnesaDB }
+
+func (wireAnamnesa) GetDetailedByVisitID(context.Context, int64, int64) (*model.TrxAnamnesaDetailRow, bool, error) {
+	return nil, false, nil
+}
+
+type wireDiagnosis struct{ diagnosisrepo.DiagnosisDB }
+
+func (wireDiagnosis) GetActiveByVisitID(context.Context, int64, int64) ([]model.TrxDiagnosisWithDoctor, error) {
+	return nil, nil
+}
+
+type wireProcedure struct{ procedurerepo.ProcedureDB }
+
+func (wireProcedure) GetActiveByVisitID(context.Context, int64, int64) ([]model.TrxVisitProcedure, error) {
+	return nil, nil
 }
 
 func (d *wireVisitDB) GetTrxVisitProduct(context.Context, model.GetVisitProductRequest) ([]model.TrxVisitProduct, error) {
@@ -169,6 +193,9 @@ func wireUC(db *wireVisitDB, rooms []model.PickerRoom) *visituc.VisitUC {
 		PatientDB:       db,
 		JourneyDB:       wireJourney{miss: map[string]struct{}{"nosuchxx": {}}, rooms: rooms},
 		InstitutionRepo: wireInstitution{db: db},
+		AnamnesaDB:      wireAnamnesa{},
+		DiagnosisDB:     wireDiagnosis{},
+		ProcedureDB:     wireProcedure{},
 		Transaction:     wireTx{},
 	}
 }
@@ -375,6 +402,32 @@ func TestHiddenVisit404Wire(t *testing.T) {
 		printWire(t, "POST /v1/visit/product other clinic touchpoint", rec, notFound)
 		if db.productWrites != 0 || db.stock != 10 {
 			t.Fatalf("foreign touchpoint wrote products=%d stock=%d", db.productWrites, db.stock)
+		}
+	})
+
+	t.Run("GET own clinic touchpoint without journey point", func(t *testing.T) {
+		db := &wireVisitDB{visit: ownVisit(), touchpointID: 9, noJourney: true}
+		h := &PatientHandler{VisitUC: wireUC(db, nil)}
+		rec := httptest.NewRecorder()
+		h.GetPatientVisits(rec, wireReq(http.MethodGet, "/v1/visit/100", "", "100"))
+		fmt.Printf("WIRE GET /v1/visit/100 own clinic touchpoint without journey point status=%d body=%s\n", rec.Code, rec.Body.Bytes())
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status %d body %s", rec.Code, rec.Body.Bytes())
+		}
+		var payload struct {
+			Data struct {
+				Points []map[string]json.RawMessage `json:"patient_journeypoints"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+			t.Fatal(err)
+		}
+		if len(payload.Data.Points) != 1 {
+			t.Fatalf("touchpoints %d body %s", len(payload.Data.Points), rec.Body.Bytes())
+		}
+		got, ok := payload.Data.Points[0]["journey_point_id"]
+		if !ok || string(got) != `""` {
+			t.Fatalf("journey_point_id %s", got)
 		}
 	})
 
