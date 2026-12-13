@@ -80,6 +80,10 @@ func (h *PatientHandler) GetPatientVisits(w http.ResponseWriter, r *http.Request
 		commonwriter.SetError(ctx, w, errMsg)
 		return
 	}
+	if parsedVisitID <= 0 {
+		commonwriter.SetError(ctx, w, commonerr.Set404())
+		return
+	}
 
 	request := model.GetPatientVisitParams{}
 	err = bindingBind(r, &request)

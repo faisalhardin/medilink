@@ -12,6 +12,7 @@ import (
 	"github.com/faisalhardin/medilink/internal/entity/model"
 	"github.com/faisalhardin/medilink/internal/library/common/commonerr"
 	xormlib "github.com/faisalhardin/medilink/internal/library/db/xorm"
+	"github.com/go-xorm/xorm"
 	"github.com/lib/pq"
 	"github.com/pkg/errors"
 )
@@ -224,8 +225,15 @@ func (c *Conn) GetPatientVisitsRecordByPatientID(ctx context.Context, patientID 
 	return
 }
 
+func (c *Conn) session(ctx context.Context) *xorm.Session {
+	if s := xormlib.GetDBSession(ctx); s != nil {
+		return s
+	}
+	return c.DB.MasterDB.Context(ctx)
+}
+
 func (c *Conn) GetPatientVisitsByID(ctx context.Context, visitID int64) (mstPatientVisits model.TrxPatientVisit, err error) {
-	session := c.DB.SlaveDB.Table(model.TrxPatientVisitTableName).Alias("mtpv")
+	session := c.session(ctx).Table(model.TrxPatientVisitTableName).Alias("mtpv")
 
 	_, err = session.Where("mtpv.id = ?", visitID).
 		Get(&mstPatientVisits)
@@ -421,7 +429,13 @@ func (c *Conn) UpdateDtlPatientVisit(ctx context.Context, request *model.DtlPati
 func (c *Conn) GetDtlPatientVisit(ctx context.Context, params model.GetDtlPatientVisitParams) (dtlPatientVisit []model.DtlPatientVisitWithShortID, err error) {
 	dtlPatientVisit = []model.DtlPatientVisitWithShortID{}
 
-	session := c.DB.SlaveDB.Table(model.DtlPatientVisitTableName)
+	if params.IDMstInstitution <= 0 {
+		err = commonerr.SetNewNoInstitutionError()
+		return
+	}
+	session := c.session(ctx).Table(model.DtlPatientVisitTableName)
+	session.Join(database.SQLInner, model.TrxPatientVisitTableName+" mtpv", "mtpv.id = mdpv.id_trx_patient_visit").
+		Where("mtpv.id_mst_institution = ?", params.IDMstInstitution)
 	if len(params.IDsTrxPatientVisit) > 0 {
 		session.Where("mdpv.id_trx_patient_visit = any(?)", pq.Array(params.IDsTrxPatientVisit))
 	}
@@ -436,7 +450,7 @@ func (c *Conn) GetDtlPatientVisit(ctx context.Context, params model.GetDtlPatien
 	}
 
 	err = session.Alias("mdpv").
-		Join(database.SQLInner, "mdl_mst_journey_point mmjp", "mmjp.id = mdpv.id_mst_journey_point").
+		Join(database.SQLLeft, "mdl_mst_journey_point mmjp", "mmjp.id = mdpv.id_mst_journey_point").
 		Select("mdpv.*, mmjp.short_id").
 		Find(&dtlPatientVisit)
 	if err != nil {
