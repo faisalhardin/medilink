@@ -36,7 +36,7 @@ func TestServicePointListCondBindsIDAndClinic(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "id_mst_institution=? AND (id = ANY(?)) AND (name ilike ANY(?)) AND id_mst_journey_board=?"; sql != want {
+	if want := "sp.id_mst_institution=? AND (sp.id = ANY(?)) AND (sp.name ilike ANY(?)) AND sp.id_mst_journey_board=?"; sql != want {
 		t.Fatalf("sql=%q want %q", sql, want)
 	}
 	if len(args) != 4 {
@@ -64,7 +64,7 @@ func TestServicePointListCondOmitsBoardWhenZero(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sql != "id_mst_institution=?" || len(args) != 1 || args[0] != int64(7) {
+	if sql != "sp.id_mst_institution=?" || len(args) != 1 || args[0] != int64(7) {
 		t.Fatalf("sql=%q args=%#v", sql, args)
 	}
 }
