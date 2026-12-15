@@ -61,6 +61,7 @@ type GetDtlPatientVisitParams struct {
 	IDsMstJourneyPoins      []int64  `xorm:"id_mst_journey_point" json:"-"`
 	ShortIDsMstJourneyPoins []string `xorm:"'short_id'" json:"journey_point_id"`
 	IDsMstServicePoint      []int64  `xorm:"id_mst_service_point" json:"service_point_id"`
+	IDMstInstitution        int64    `xorm:"id_mst_institution" json:"-"`
 	CommonRequestPayload
 }
 

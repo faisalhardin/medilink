@@ -25,6 +25,9 @@ Handlers → usecases → repos. Interfaces in `internal/entity/*`; impl in `int
 Prefix `/v1`. Auth `/v1/auth/*` (Google OAuth/goth, JWT refresh, sessions). Authed: institution, patient, visit (+ diagnosis/anamnesa/procedure/contributors), visit-detail, journey, odontogram, staff, compensation-period, recall, lookups (`/icd10|doctor|nurse|icd9cm/search`), admin/product. Health: `GET /ping`.
 Payday, worksheet, wage, and wage-snapshot routes + tables: `mem:compensation`.
 
+## Logic lock
+Documented behavior stays unchanged unless the user explicitly orders that behavior changed. See `mem:logic-lock`. Visit-note rules: `../../.serena/memories/invariants/visit-notes.md`.
+
 ## Invariants
 - JSON snake_case; Go `json` + `xorm` tags. DB cols often `id_mst_*`; soft-delete `delete_time`.
 - Nullability: Xorm rows → `database/sql` (`sql.Null*`); JSON DTOs/payloads → `volatiletech/null/v8`. Details: `mem:conventions`.

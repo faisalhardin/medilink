@@ -405,6 +405,11 @@ func (c *Conn) UpdateDtlPatientVisit(ctx context.Context, request *model.DtlPati
 		session = c.DB.MasterDB.Context(ctx)
 	}
 
+	// xorm/pq reject a nil RawMessage for jsonb; SQL NULL is fine via JSON null.
+	if request.Notes == nil {
+		request.Notes = json.RawMessage("null")
+	}
+
 	_, err = session.
 		ID(request.ID).
 		Table(model.DtlPatientVisitTableName).
@@ -421,7 +426,19 @@ func (c *Conn) UpdateDtlPatientVisit(ctx context.Context, request *model.DtlPati
 func (c *Conn) GetDtlPatientVisit(ctx context.Context, params model.GetDtlPatientVisitParams) (dtlPatientVisit []model.DtlPatientVisitWithShortID, err error) {
 	dtlPatientVisit = []model.DtlPatientVisitWithShortID{}
 
-	session := c.DB.SlaveDB.Table(model.DtlPatientVisitTableName)
+	if params.IDMstInstitution <= 0 {
+		return
+	}
+
+	session := xormlib.GetDBSession(ctx)
+	if session == nil {
+		session = c.DB.MasterDB.Context(ctx)
+	}
+
+	session = session.Table(model.DtlPatientVisitTableName).Alias("mdpv").
+		Join(database.SQLInner, "mdl_trx_patient_visit mtpv", "mtpv.id = mdpv.id_trx_patient_visit AND mtpv.id_mst_institution = ?", params.IDMstInstitution).
+		Join(database.SQLLeft, "mdl_mst_journey_point mmjp", "mmjp.id = mdpv.id_mst_journey_point")
+
 	if len(params.IDsTrxPatientVisit) > 0 {
 		session.Where("mdpv.id_trx_patient_visit = any(?)", pq.Array(params.IDsTrxPatientVisit))
 	}
@@ -435,8 +452,7 @@ func (c *Conn) GetDtlPatientVisit(ctx context.Context, params model.GetDtlPatien
 		session.Limit(params.Limit, params.Offset)
 	}
 
-	err = session.Alias("mdpv").
-		Join(database.SQLInner, "mdl_mst_journey_point mmjp", "mmjp.id = mdpv.id_mst_journey_point").
+	err = session.
 		Select("mdpv.*, mmjp.short_id").
 		Find(&dtlPatientVisit)
 	if err != nil {
