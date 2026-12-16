@@ -12,6 +12,8 @@ type PatientDB interface {
 	RecordPatientVisit(ctx context.Context, request *model.TrxPatientVisit) (err error)
 	GetPatientVisitsRecordByPatientID(ctx context.Context, patientID int64) (mstPatientVisits []model.TrxPatientVisit, err error)
 	GetPatientVisitsByID(ctx context.Context, visitID int64) (mstPatientVisits model.TrxPatientVisit, err error)
+	// LockVisitRow takes FOR UPDATE on the clinic-scoped visit so note lookup+insert serializes.
+	LockVisitRow(ctx context.Context, clinicID, visitID int64) error
 	GetPatientByID(ctx context.Context, patientID int64) (patient model.MstPatientInstitution, err error)
 	GetPatientByParams(ctx context.Context, patientParam model.MstPatientInstitution) (patient model.MstPatientInstitution, err error)
 	GetPatients(ctx context.Context, params model.GetPatientParams) (patients []model.MstPatientInstitution, err error)

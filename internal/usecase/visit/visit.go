@@ -402,11 +402,10 @@ func (u *VisitUC) UpdatePatientVisit(ctx context.Context, req model.UpdatePatien
 
 	req.IDMstInstitution = userDetail.InstitutionID
 
-	if err = u.rejectIfCompensationLocked(ctx, userDetail.InstitutionID, req.ID); err != nil {
-		return
-	}
-
 	if !req.ShortIDMstJourneyPoint.Valid {
+		if err = u.rejectIfCompensationLocked(ctx, userDetail.InstitutionID, req.ID); err != nil {
+			return
+		}
 		// rooms only change on column moves
 		req.IDMstServicePoint = null.Int64{}
 		_, err = u.PatientDB.UpdatePatientVisit(ctx, req)
@@ -440,6 +439,13 @@ func (u *VisitUC) UpdatePatientVisit(ctx context.Context, req model.UpdatePatien
 	defer u.Transaction.Finish(session, &err)
 	ctx = xorm.SetDBSession(ctx, session)
 
+	if err = u.PatientDB.LockVisitRow(ctx, userDetail.InstitutionID, req.ID); err != nil {
+		return errors.Wrap(err, WrapMsgUpdatePatientVisit)
+	}
+	if err = u.rejectIfCompensationLocked(ctx, userDetail.InstitutionID, req.ID); err != nil {
+		return
+	}
+
 	roomID, err := u.resolveStepRoom(ctx, userDetail.InstitutionID, journeyPoint.ID, req.IDMstServicePoint, stepRoomMove)
 	if err != nil {
 		return err
@@ -447,6 +453,7 @@ func (u *VisitUC) UpdatePatientVisit(ctx context.Context, req model.UpdatePatien
 	req.IDMstJourneyPoint = null.Int64From(journeyPoint.ID)
 	req.IDMstServicePoint = null.Int64From(roomID)
 
+	// Every move inserts a step row (BE-7), including a return to an earlier stage and room.
 	visitDetail := model.DtlPatientVisit{
 		IDTrxPatientVisit: req.ID,
 		JourneyPointName:  journeyPoint.Name,
@@ -519,6 +526,52 @@ func (u *VisitUC) rejectIfCompensationLocked(ctx context.Context, institutionID,
 	return RejectIfLocked(visit.CompensationLockedAt)
 }
 
+// noteForStepRoom returns the latest note for this visit, journey point, and room.
+func (u *VisitUC) noteForStepRoom(ctx context.Context, clinicID, visitID, journeyPointID, roomID int64) (*model.DtlPatientVisitWithShortID, error) {
+	notes, err := u.PatientDB.GetDtlPatientVisit(ctx, model.GetDtlPatientVisitParams{
+		IDsTrxPatientVisit: []int64{visitID},
+		IDMstInstitution:   clinicID,
+	})
+	if err != nil {
+		return nil, err
+	}
+	var latest *model.DtlPatientVisitWithShortID
+	for i := range notes {
+		note := &notes[i]
+		if note.IDMstJourneyPoint != journeyPointID || note.IDMstServicePoint != roomID {
+			continue
+		}
+		if latest == nil || note.ID > latest.ID {
+			latest = note
+		}
+	}
+	return latest, nil
+}
+
+// notesAreEmpty is true when the stored note has no Editor.js blocks (placeholder or empty editor).
+// Invalid JSON counts as content so we never overwrite opaque payloads by mistake.
+func notesAreEmpty(notes json.RawMessage) bool {
+	if len(notes) == 0 {
+		return true
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(notes, &obj); err != nil {
+		return string(notes) == "null"
+	}
+	if len(obj) == 0 {
+		return true
+	}
+	blocks, ok := obj["blocks"]
+	if !ok {
+		return true
+	}
+	var arr []json.RawMessage
+	if err := json.Unmarshal(blocks, &arr); err != nil {
+		return false
+	}
+	return len(arr) == 0
+}
+
 func (u *VisitUC) UpsertVisitTouchpoint(ctx context.Context, req model.DtlPatientVisitRequest) (dtlPatientVisit model.DtlPatientVisitWithShortID, err error) {
 	if req.ID > 0 {
 		return u.UpdateVisitTouchpoint(ctx, req)
@@ -540,6 +593,10 @@ func (u *VisitUC) InsertVisitTouchpoint(ctx context.Context, req model.DtlPatien
 		IDTrxPatientVisit: req.IDTrxPatientVisit,
 	})
 	if err != nil {
+		err = errors.Wrap(err, WrapMsgInsertVisitTouchpoint)
+		return
+	}
+	if err = u.PatientDB.LockVisitRow(ctx, userDetail.InstitutionID, req.IDTrxPatientVisit); err != nil {
 		err = errors.Wrap(err, WrapMsgInsertVisitTouchpoint)
 		return
 	}
@@ -571,6 +628,28 @@ func (u *VisitUC) InsertVisitTouchpoint(ctx context.Context, req model.DtlPatien
 	roomID, err := u.resolveStepRoom(ctx, userDetail.InstitutionID, mstJourneyPoint.ID, req.IDMstServicePoint, stepRoomNote)
 	if err != nil {
 		return
+	}
+
+	existing, err := u.noteForStepRoom(ctx, userDetail.InstitutionID, req.IDTrxPatientVisit, mstJourneyPoint.ID, roomID)
+	if err != nil {
+		err = errors.Wrap(err, WrapMsgInsertVisitTouchpoint)
+		return
+	}
+	if existing != nil {
+		if !notesAreEmpty(existing.Notes) {
+			err = commonerr.NoteExists(existing.ID)
+			return
+		}
+		if _, err = existing.AddContributor(user.Email); err != nil {
+			return
+		}
+		existing.Notes = req.Notes
+		if err = u.PatientDB.UpdateDtlPatientVisit(ctx, &existing.DtlPatientVisit); err != nil {
+			err = errors.Wrap(err, WrapMsgInsertVisitTouchpoint)
+			return
+		}
+		existing.ShortIDMstJourneyPoint = mstJourneyPoint.ShortID
+		return *existing, nil
 	}
 
 	dtlPatientVisit = model.DtlPatientVisitWithShortID{
