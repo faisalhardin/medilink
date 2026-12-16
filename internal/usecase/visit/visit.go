@@ -402,11 +402,10 @@ func (u *VisitUC) UpdatePatientVisit(ctx context.Context, req model.UpdatePatien
 
 	req.IDMstInstitution = userDetail.InstitutionID
 
-	if err = u.rejectIfCompensationLocked(ctx, userDetail.InstitutionID, req.ID); err != nil {
-		return
-	}
-
 	if !req.ShortIDMstJourneyPoint.Valid {
+		if err = u.rejectIfCompensationLocked(ctx, userDetail.InstitutionID, req.ID); err != nil {
+			return
+		}
 		// rooms only change on column moves
 		req.IDMstServicePoint = null.Int64{}
 		_, err = u.PatientDB.UpdatePatientVisit(ctx, req)
@@ -440,16 +439,19 @@ func (u *VisitUC) UpdatePatientVisit(ctx context.Context, req model.UpdatePatien
 	defer u.Transaction.Finish(session, &err)
 	ctx = xorm.SetDBSession(ctx, session)
 
+	if err = u.PatientDB.LockVisitRow(ctx, userDetail.InstitutionID, req.ID); err != nil {
+		return errors.Wrap(err, WrapMsgUpdatePatientVisit)
+	}
+	if err = u.rejectIfCompensationLocked(ctx, userDetail.InstitutionID, req.ID); err != nil {
+		return
+	}
+
 	roomID, err := u.resolveStepRoom(ctx, userDetail.InstitutionID, journeyPoint.ID, req.IDMstServicePoint, stepRoomMove)
 	if err != nil {
 		return err
 	}
 	req.IDMstJourneyPoint = null.Int64From(journeyPoint.ID)
 	req.IDMstServicePoint = null.Int64From(roomID)
-
-	if err = u.PatientDB.LockVisitRow(ctx, userDetail.InstitutionID, req.ID); err != nil {
-		return errors.Wrap(err, WrapMsgUpdatePatientVisit)
-	}
 
 	// Every move inserts a step row (BE-7), including a return to an earlier stage and room.
 	visitDetail := model.DtlPatientVisit{
@@ -546,17 +548,28 @@ func (u *VisitUC) noteForStepRoom(ctx context.Context, clinicID, visitID, journe
 	return latest, nil
 }
 
-// notesAreEmpty is true for the placeholder a move creates (nil / JSON null / {}).
+// notesAreEmpty is true when the stored note has no Editor.js blocks (placeholder or empty editor).
+// Invalid JSON counts as content so we never overwrite opaque payloads by mistake.
 func notesAreEmpty(notes json.RawMessage) bool {
 	if len(notes) == 0 {
 		return true
 	}
-	switch string(notes) {
-	case "null", "{}", `{"blocks":[]}`:
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(notes, &obj); err != nil {
+		return string(notes) == "null"
+	}
+	if len(obj) == 0 {
 		return true
-	default:
+	}
+	blocks, ok := obj["blocks"]
+	if !ok {
+		return true
+	}
+	var arr []json.RawMessage
+	if err := json.Unmarshal(blocks, &arr); err != nil {
 		return false
 	}
+	return len(arr) == 0
 }
 
 func (u *VisitUC) UpsertVisitTouchpoint(ctx context.Context, req model.DtlPatientVisitRequest) (dtlPatientVisit model.DtlPatientVisitWithShortID, err error) {
@@ -580,6 +593,10 @@ func (u *VisitUC) InsertVisitTouchpoint(ctx context.Context, req model.DtlPatien
 		IDTrxPatientVisit: req.IDTrxPatientVisit,
 	})
 	if err != nil {
+		err = errors.Wrap(err, WrapMsgInsertVisitTouchpoint)
+		return
+	}
+	if err = u.PatientDB.LockVisitRow(ctx, userDetail.InstitutionID, req.IDTrxPatientVisit); err != nil {
 		err = errors.Wrap(err, WrapMsgInsertVisitTouchpoint)
 		return
 	}
@@ -613,11 +630,6 @@ func (u *VisitUC) InsertVisitTouchpoint(ctx context.Context, req model.DtlPatien
 		return
 	}
 
-	if err = u.PatientDB.LockVisitRow(ctx, userDetail.InstitutionID, req.IDTrxPatientVisit); err != nil {
-		err = errors.Wrap(err, WrapMsgInsertVisitTouchpoint)
-		return
-	}
-
 	existing, err := u.noteForStepRoom(ctx, userDetail.InstitutionID, req.IDTrxPatientVisit, mstJourneyPoint.ID, roomID)
 	if err != nil {
 		err = errors.Wrap(err, WrapMsgInsertVisitTouchpoint)
@@ -625,8 +637,7 @@ func (u *VisitUC) InsertVisitTouchpoint(ctx context.Context, req model.DtlPatien
 	}
 	if existing != nil {
 		if !notesAreEmpty(existing.Notes) {
-			err = commonerr.SetNewError(http.StatusConflict, "note_exists",
-				fmt.Sprintf("a note already exists for this step and room; id=%d", existing.ID))
+			err = commonerr.NoteExists(existing.ID)
 			return
 		}
 		if _, err = existing.AddContributor(user.Email); err != nil {

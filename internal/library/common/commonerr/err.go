@@ -65,6 +65,7 @@ type ErrorFormat struct {
 	ErrorName        string `json:"error_name"`
 	ErrorDescription string `json:"error_description"`
 	count            *int
+	noteID           *int64
 }
 
 func (e *ErrorFormat) MarshalJSON() ([]byte, error) {
@@ -72,12 +73,24 @@ func (e *ErrorFormat) MarshalJSON() ([]byte, error) {
 		ErrorName        string `json:"error_name"`
 		ErrorDescription string `json:"error_description"`
 		Count            *int   `json:"count,omitempty"`
+		NoteID           *int64 `json:"note_id,omitempty"`
 	}{
 		ErrorName:        e.ErrorName,
 		ErrorDescription: e.ErrorDescription,
 		Count:            e.count,
+		NoteID:           e.noteID,
 	}
 	return json.Marshal(wire)
+}
+
+// NoteExists is 409 when a save without an id finds a note that already has content.
+func NoteExists(noteID int64) *ErrorMessage {
+	id := noteID
+	return allocError(http.StatusConflict, &ErrorFormat{
+		ErrorName:        "note_exists",
+		ErrorDescription: "a note already exists for this step and room",
+		noteID:           &id,
+	})
 }
 
 // SetErrorValidator containts setter error from github.com/go-playground/validator

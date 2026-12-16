@@ -786,15 +786,80 @@ func TestInsertVisitTouchpoint_ExistingNotesConflict(t *testing.T) {
 		IDMstServicePoint: null.Int64From(roomLinked),
 		Notes:             json.RawMessage(`{"blocks":[{"type":"paragraph","data":{"text":"Overwrite"}}]}`),
 	})
-	var em *commonerr.ErrorMessage
-	if !errors.As(err, &em) || em.Code != 409 || len(em.ErrorList) == 0 || em.ErrorList[0].ErrorName != "note_exists" {
-		t.Fatalf("err %+v", err)
-	}
+	assertNoteExists(t, err, 11)
 	if patient.updatedDetail || patient.insertedDetail {
 		t.Fatal("conflict wrote the note")
 	}
 	if string(patient.details[0].Notes) != string(kept) {
 		t.Fatalf("notes changed to %s", patient.details[0].Notes)
+	}
+}
+
+func TestInsertVisitTouchpoint_NoNotesFieldLeavesContent(t *testing.T) {
+	uc, patient, _, _ := newStepUC([]int64{roomLinked})
+	kept := json.RawMessage(`{"blocks":[{"type":"paragraph","data":{"text":"Kept"}}]}`)
+	patient.details = []model.DtlPatientVisitWithShortID{{
+		DtlPatientVisit: model.DtlPatientVisit{
+			ID: 11, IDTrxPatientVisit: testVisitID, IDMstJourneyPoint: 7, IDMstServicePoint: roomLinked,
+			Notes: kept,
+		},
+	}}
+	_, err := uc.InsertVisitTouchpoint(adminCtx(), model.DtlPatientVisitRequest{
+		IDTrxPatientVisit: testVisitID,
+		IDMstJourneyPoint: "jp",
+		IDMstServicePoint: null.Int64From(roomLinked),
+	})
+	assertNoteExists(t, err, 11)
+	if patient.updatedDetail || patient.insertedDetail {
+		t.Fatal("conflict wrote the note")
+	}
+	if string(patient.details[0].Notes) != string(kept) {
+		t.Fatalf("notes changed to %s", patient.details[0].Notes)
+	}
+}
+
+func assertNoteExists(t *testing.T, err error, wantID int64) {
+	t.Helper()
+	var em *commonerr.ErrorMessage
+	if !errors.As(err, &em) || em.Code != 409 || len(em.ErrorList) == 0 || em.ErrorList[0].ErrorName != "note_exists" {
+		t.Fatalf("err %+v", err)
+	}
+	raw, err := json.Marshal(em.ErrorList[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wire map[string]any
+	if err := json.Unmarshal(raw, &wire); err != nil {
+		t.Fatal(err)
+	}
+	if wire["note_id"] != float64(wantID) {
+		t.Fatalf("note_id body %s", raw)
+	}
+}
+
+func TestNotesAreEmpty(t *testing.T) {
+	cases := []struct {
+		in   string
+		want bool
+	}{
+		{"", true},
+		{"null", true},
+		{"{}", true},
+		{`{"blocks":[]}`, true},
+		{`{"blocks": []}`, true},
+		{`{"time":1,"blocks":[],"version":"2.x"}`, true},
+		{`{"time":1,"version":"2.x"}`, true},
+		{`{"blocks":[{"type":"paragraph","data":{"text":"x"}}]}`, false},
+		{`not-json`, false},
+	}
+	for _, tc := range cases {
+		var in json.RawMessage
+		if tc.in != "" {
+			in = json.RawMessage(tc.in)
+		}
+		if got := notesAreEmpty(in); got != tc.want {
+			t.Fatalf("%q got %v want %v", tc.in, got, tc.want)
+		}
 	}
 }
 

@@ -252,7 +252,7 @@ func (c *Conn) LockVisitRow(ctx context.Context, clinicID, visitID int64) error 
 	}
 	var id int64
 	has, err := c.session(ctx).SQL(
-		`SELECT id FROM `+model.TrxPatientVisitTableName+` WHERE id = ? AND id_mst_institution = ? FOR UPDATE`,
+		`SELECT id FROM `+model.TrxPatientVisitTableName+` WHERE id = ? AND id_mst_institution = ? AND delete_time IS NULL FOR UPDATE`,
 		visitID, clinicID,
 	).Get(&id)
 	if err != nil {

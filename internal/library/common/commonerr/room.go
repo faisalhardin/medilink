@@ -185,5 +185,8 @@ func roomLogFields(ids RoomIDs, err error) logger.KV {
 	if msg.ErrorList[0].count != nil {
 		fields["count"] = *msg.ErrorList[0].count
 	}
+	if msg.ErrorList[0].noteID != nil {
+		fields["note_id"] = *msg.ErrorList[0].noteID
+	}
 	return fields
 }
