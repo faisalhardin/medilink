@@ -91,6 +91,10 @@ func (stopJourney) GetJourneyPoint(context.Context, model.MstJourneyPoint) (*mod
 	return nil, errors.New("stop")
 }
 
+func (stopJourney) GetJourneyPointByShortID(context.Context, string, int64) (*model.MstJourneyPoint, error) {
+	return nil, errors.New("stop")
+}
+
 type noopTx struct{}
 
 func (noopTx) Begin(context.Context) (*xorm.Session, error) { return nil, nil }
@@ -153,6 +157,40 @@ func TestUpsertVisitProduct_UnlockedVisitIsNotLockError(t *testing.T) {
 		t.Fatal("expected the existing product lookup to fail")
 	}
 	assertNotLockError(t, err)
+}
+
+type foreignDetailDB struct {
+	lockPatientDB
+	clinic int64
+	wrote  bool
+}
+
+func (d *foreignDetailDB) GetDtlPatientVisit(_ context.Context, p model.GetDtlPatientVisitParams) ([]model.DtlPatientVisitWithShortID, error) {
+	d.clinic = p.IDMstInstitution
+	if p.IDMstInstitution != testInstitutionID+1 {
+		return nil, nil
+	}
+	return []model.DtlPatientVisitWithShortID{{
+		DtlPatientVisit: model.DtlPatientVisit{ID: 9, IDTrxPatientVisit: testVisitID},
+	}}, nil
+}
+
+func (d *foreignDetailDB) InsertTrxVisitProduct(context.Context, *model.TrxVisitProduct) error {
+	d.wrote = true
+	return nil
+}
+
+func TestInsertVisitProduct_ForeignTouchpointWritesNothing(t *testing.T) {
+	db := &foreignDetailDB{lockPatientDB: lockPatientDB{visit: openVisitRow()}}
+	uc := &VisitUC{PatientDB: db}
+	err := uc.InsertVisitProduct(adminCtx(), model.InsertTrxVisitProductRequest{IDDtlPatientVisit: 9})
+	assertRoomErr(t, err, 404, "404")
+	if db.clinic != testInstitutionID {
+		t.Fatalf("lookup clinic %d", db.clinic)
+	}
+	if db.wrote {
+		t.Fatal("foreign touchpoint wrote a product")
+	}
 }
 
 func TestInsertVisitProduct_LockedVisitDoesNotInsert(t *testing.T) {
@@ -239,9 +277,24 @@ func TestUpdatePatientVisit_OtherInstitutionStaysOnExistingPath(t *testing.T) {
 	db := &lockPatientDB{visit: other}
 	uc := &VisitUC{PatientDB: db}
 	err := uc.UpdatePatientVisit(adminCtx(), model.UpdatePatientVisitRequest{ID: testVisitID})
-	assertNotLockError(t, err)
-	if !db.updatedVisit {
-		t.Fatal("a visit outside the caller institution left the existing update path")
+	assertRoomErr(t, err, 404, "404")
+	if db.updatedVisit {
+		t.Fatal("a visit outside the caller institution was updated")
+	}
+}
+
+func TestRejectIfCompensationLocked_MissingVisitReturns404(t *testing.T) {
+	missing := &VisitUC{PatientDB: &lockPatientDB{}}
+	assertRoomErr(t, missing.rejectIfCompensationLocked(adminCtx(), testInstitutionID, testVisitID), 404, "404")
+
+	foreign := lockedVisitRow()
+	foreign.IDMstInstitution = testInstitutionID + 1
+	other := &VisitUC{PatientDB: &lockPatientDB{visit: foreign}}
+	assertRoomErr(t, other.rejectIfCompensationLocked(adminCtx(), testInstitutionID, testVisitID), 404, "404")
+
+	own := &VisitUC{PatientDB: &lockPatientDB{visit: openVisitRow()}}
+	if err := own.rejectIfCompensationLocked(adminCtx(), testInstitutionID, testVisitID); err != nil {
+		t.Fatalf("own unlocked visit returned %v", err)
 	}
 }
 
@@ -741,9 +794,7 @@ func TestUpdatePatientVisit_MoveRejectsOtherInstitution(t *testing.T) {
 		ID:                     testVisitID,
 		ShortIDMstJourneyPoint: null.StringFrom("jp"),
 	})
-	if err == nil {
-		t.Fatal("expected other-clinic move to fail")
-	}
+	assertRoomErr(t, err, 404, "404")
 	if patient.detail != nil || patient.updatedVisit || ev.has("begin") || journey.lists != 0 {
 		t.Fatalf("other-clinic move wrote history detail=%v updated=%v seq=%v lists=%d", patient.detail != nil, patient.updatedVisit, ev.seq, journey.lists)
 	}
@@ -794,9 +845,7 @@ func TestUpdatePatientVisit_MoveRejectsZeroVisitID(t *testing.T) {
 		ID:                     0,
 		ShortIDMstJourneyPoint: null.StringFrom("jp"),
 	})
-	if err == nil {
-		t.Fatal("expected move with visit id 0 to fail")
-	}
+	assertRoomErr(t, err, 404, "404")
 	if patient.detail != nil || patient.updatedVisit || ev.has("begin") || journey.lists != 0 {
 		t.Fatalf("zero visit id wrote history detail=%v updated=%v seq=%v lists=%d", patient.detail != nil, patient.updatedVisit, ev.seq, journey.lists)
 	}
@@ -868,4 +917,121 @@ func TestStepRoom_DatabaseErrorSkipsWrites(t *testing.T) {
 		t.Fatalf("note error %v", err)
 	}
 	assertNoStepWrite(t, patient)
+}
+
+type missColumnJourney struct {
+	journeyrepo.JourneyDB
+	point *model.MstJourneyPoint
+	err   error
+}
+
+func (j missColumnJourney) GetJourneyPointByShortID(context.Context, string, int64) (*model.MstJourneyPoint, error) {
+	return j.point, j.err
+}
+
+func (j missColumnJourney) GetJourneyBoardByJourneyPoint(context.Context, model.MstJourneyPoint) (model.MstJourneyBoard, error) {
+	return model.MstJourneyBoard{ID: 3}, nil
+}
+
+func TestUpdatePatientVisit_MoveRejectsMissingVisit(t *testing.T) {
+	uc, patient, _, ev := newStepUC(nil)
+	patient.visit = model.TrxPatientVisit{}
+	err := uc.UpdatePatientVisit(adminCtx(), model.UpdatePatientVisitRequest{
+		ID:                     testVisitID,
+		ShortIDMstJourneyPoint: null.StringFrom("jp"),
+	})
+	assertRoomErr(t, err, 404, "404")
+	assertNoStepWrite(t, patient)
+	if ev.has("begin") {
+		t.Fatalf("missing visit opened a transaction: %v", ev.seq)
+	}
+}
+
+func TestInsertVisitTouchpoint_HiddenVisitMiss(t *testing.T) {
+	cases := []struct {
+		name  string
+		visit model.TrxPatientVisit
+		id    int64
+	}{
+		{name: "missing", id: testVisitID},
+		{name: "other clinic", visit: model.TrxPatientVisit{ID: testVisitID, IDMstInstitution: testInstitutionID + 1}, id: testVisitID},
+		{name: "id 0", visit: openVisitRow()},
+	}
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			uc, patient, _, _ := newStepUC(nil)
+			patient.visit = tc.visit
+			_, err := uc.InsertVisitTouchpoint(adminCtx(), model.DtlPatientVisitRequest{
+				IDTrxPatientVisit: tc.id,
+				IDMstJourneyPoint: "jp",
+			})
+			assertRoomErr(t, err, 404, "404")
+			assertNoStepWrite(t, patient)
+		})
+	}
+}
+
+func TestInsertPaths_UnresolvedColumnWritesNothing(t *testing.T) {
+	cases := []struct {
+		name  string
+		point *model.MstJourneyPoint
+		err   error
+	}{
+		{name: "unknown short_id", err: constant.ErrorRowNotFound},
+		{name: "nil point"},
+		{name: "zero id", point: &model.MstJourneyPoint{ShortID: "deadcol1"}},
+	}
+	for _, tc := range cases {
+		tc := tc
+		for _, path := range []string{"create", "touchpoint"} {
+			t.Run(path+"/"+tc.name, func(t *testing.T) {
+				uc, patient, _, _ := newStepUC(nil)
+				uc.JourneyDB = missColumnJourney{point: tc.point, err: tc.err}
+				var err error
+				if path == "create" {
+					err = uc.InsertNewVisit(adminCtx(), model.InsertNewVisitRequest{
+						PatientUUID:         "patient",
+						JourneyPointShortID: "deadcol1",
+					})
+				} else {
+					_, err = uc.InsertVisitTouchpoint(adminCtx(), model.DtlPatientVisitRequest{
+						IDTrxPatientVisit: testVisitID,
+						IDMstJourneyPoint: "deadcol1",
+					})
+				}
+				assertRoomErr(t, err, 404, "404")
+				assertNoStepWrite(t, patient)
+				if patient.recorded != nil && patient.recorded.IDMstJourneyPoint == 0 {
+					t.Fatal("wrote a visit at column 0")
+				}
+				if patient.detail != nil && patient.detail.IDMstJourneyPoint == 0 {
+					t.Fatal("wrote a step at column 0")
+				}
+			})
+		}
+	}
+}
+
+func TestInsertPaths_StepJourneyUnknownShortIDWritesNothing(t *testing.T) {
+	for _, path := range []string{"create", "touchpoint"} {
+		path := path
+		t.Run(path, func(t *testing.T) {
+			uc, patient, _, _ := newStepUC(nil)
+			var err error
+			if path == "create" {
+				err = uc.InsertNewVisit(adminCtx(), model.InsertNewVisitRequest{
+					PatientUUID:         "patient",
+					JourneyPointShortID: "nosuchxx",
+				})
+			} else {
+				_, err = uc.InsertVisitTouchpoint(adminCtx(), model.DtlPatientVisitRequest{
+					IDTrxPatientVisit: testVisitID,
+					IDMstJourneyPoint: "nosuchxx",
+				})
+			}
+			assertRoomErr(t, err, 404, "404")
+			assertNoStepWrite(t, patient)
+		})
+	}
 }

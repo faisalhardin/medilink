@@ -83,11 +83,15 @@ func (u *VisitUC) InsertNewVisit(ctx context.Context, req model.InsertNewVisitRe
 		return commonerr.SetNewBadRequest("patient is not found", "no patient with given uuid")
 	}
 
-	journeyPoint, err := u.JourneyDB.GetJourneyPoint(ctx, model.MstJourneyPoint{
-		ShortID: req.JourneyPointShortID,
-	})
+	journeyPoint, err := u.JourneyDB.GetJourneyPointByShortID(ctx, req.JourneyPointShortID, userDetail.InstitutionID)
 	if err != nil {
+		if errors.Is(err, constant.ErrorRowNotFound) {
+			return commonerr.Set404()
+		}
 		return errors.Wrap(err, WrapMsgInsertNewVisit)
+	}
+	if journeyPoint == nil || journeyPoint.ID == 0 {
+		return commonerr.Set404()
 	}
 
 	journeyBoard, err := u.JourneyDB.GetJourneyBoardByJourneyPoint(ctx, *journeyPoint)
@@ -198,6 +202,8 @@ func (u *VisitUC) GetPatientVisitDetail(ctx context.Context, req model.GetPatien
 	}
 
 	if visitDetail.ID == 0 {
+		visitDetail = model.GetPatientVisitDetailResponse{}
+		err = commonerr.Set404()
 		return
 	}
 
@@ -477,7 +483,7 @@ func (u *VisitUC) ValidatePatientVisitExist(ctx context.Context, req ValidatePat
 	}
 
 	if req.IDTrxPatientVisit <= 0 {
-		err = commonerr.SetNewBadRequest("invalid", "no patient visit found")
+		err = commonerr.Set404()
 		return
 	}
 
@@ -489,7 +495,7 @@ func (u *VisitUC) ValidatePatientVisitExist(ctx context.Context, req ValidatePat
 		return
 	}
 	if len(visit) == 0 {
-		err = commonerr.SetNewBadRequest("invalid", "no patient visit found")
+		err = commonerr.Set404()
 		return
 	}
 
@@ -514,7 +520,7 @@ func (u *VisitUC) rejectIfCompensationLocked(ctx context.Context, institutionID,
 		return err
 	}
 	if visit.ID == 0 || visit.IDMstInstitution != institutionID {
-		return nil
+		return commonerr.Set404()
 	}
 	return RejectIfLocked(visit.CompensationLockedAt)
 }
@@ -576,11 +582,17 @@ func (u *VisitUC) InsertVisitTouchpoint(ctx context.Context, req model.DtlPatien
 		return
 	}
 
-	mstJourneyPoint, err := u.JourneyDB.GetJourneyPoint(ctx, model.MstJourneyPoint{
-		ShortID: req.IDMstJourneyPoint,
-	})
+	mstJourneyPoint, err := u.JourneyDB.GetJourneyPointByShortID(ctx, req.IDMstJourneyPoint, userDetail.InstitutionID)
 	if err != nil {
+		if errors.Is(err, constant.ErrorRowNotFound) {
+			err = commonerr.Set404()
+			return
+		}
 		err = errors.Wrap(err, WrapMsgInsertVisitTouchpoint)
+		return
+	}
+	if mstJourneyPoint == nil || mstJourneyPoint.ID == 0 {
+		err = commonerr.Set404()
 		return
 	}
 
@@ -645,9 +657,7 @@ func (u *VisitUC) UpdateVisitTouchpoint(ctx context.Context, req model.DtlPatien
 		return
 	}
 
-	queryParams := model.GetDtlPatientVisitParams{
-		IDMstInstitution: userDetail.InstitutionID,
-	}
+	queryParams := model.GetDtlPatientVisitParams{IDMstInstitution: userDetail.InstitutionID}
 
 	if req.ID > 0 {
 		queryParams.IDs = []int64{req.ID}
@@ -666,7 +676,7 @@ func (u *VisitUC) UpdateVisitTouchpoint(ctx context.Context, req model.DtlPatien
 	}
 
 	if len(oldPatientVisits) == 0 {
-		err = commonerr.SetNewBadRequest("invalid", "no patient visit found")
+		err = commonerr.Set404()
 		return
 	}
 
@@ -696,6 +706,12 @@ func (u *VisitUC) UpdateVisitTouchpoint(ctx context.Context, req model.DtlPatien
 }
 
 func (u *VisitUC) GetVisitTouchpoint(ctx context.Context, req model.DtlPatientVisitRequest) (dtlVisit []model.DtlPatientVisitWithShortID, err error) {
+	// GET /v1/visit-detail omits id_trx_patient_visit as 0. That stays 400.
+	// ValidatePatientVisitExist treats id <= 0 as a hidden 404.
+	if req.IDTrxPatientVisit <= 0 {
+		err = commonerr.SetNewBadRequest("invalid", "no patient visit found")
+		return
+	}
 
 	userDetail, err := u.ValidatePatientVisitExist(ctx, ValidatePatientVisitExistRequest{
 		IDTrxPatientVisit: req.IDTrxPatientVisit,
@@ -755,7 +771,7 @@ func (u *VisitUC) InsertVisitProduct(ctx context.Context, req model.InsertTrxVis
 		return
 	}
 	if len(dtlPatientVisit) == 0 {
-		err = commonerr.SetNoVisitDetailError()
+		err = commonerr.Set404()
 		return
 	}
 	if err = u.rejectIfCompensationLocked(ctx, userDetail.InstitutionID, dtlPatientVisit[0].IDTrxPatientVisit); err != nil {
@@ -870,10 +886,26 @@ func (u *VisitUC) InsertVisitProduct(ctx context.Context, req model.InsertTrxVis
 }
 
 func (u *VisitUC) UpsertVisitProduct(ctx context.Context, req model.UpsertTrxVisitProductRequest) (err error) {
-	userDetail, found := auth.GetUserDetailFromCtx(ctx)
-	if !found {
-		err = commonerr.SetNewUnauthorizedAPICall()
+	userDetail, err := u.ValidatePatientVisitExist(ctx, ValidatePatientVisitExistRequest{
+		IDTrxPatientVisit: req.IDTrxPatientVisit,
+	})
+	if err != nil {
 		return
+	}
+	if req.IDDtlPatientVisit > 0 {
+		details, detailErr := u.PatientDB.GetDtlPatientVisit(ctx, model.GetDtlPatientVisitParams{
+			IDs:                []int64{req.IDDtlPatientVisit},
+			IDsTrxPatientVisit: []int64{req.IDTrxPatientVisit},
+			IDMstInstitution:   userDetail.InstitutionID,
+		})
+		if detailErr != nil {
+			err = detailErr
+			return
+		}
+		if len(details) == 0 {
+			err = commonerr.Set404()
+			return
+		}
 	}
 	if err = u.rejectIfCompensationLocked(ctx, userDetail.InstitutionID, req.IDTrxPatientVisit); err != nil {
 		return

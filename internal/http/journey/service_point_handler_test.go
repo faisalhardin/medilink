@@ -67,7 +67,7 @@ func TestGetServicePointHiddenRoomsShareSet404(t *testing.T) {
 	if err := commonwriter.SetError(context.Background(), want, commonerr.Set404()); err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range []string{"99", "100", "101"} {
+	for _, id := range []string{"99", "100", "101", "102"} {
 		rec := getRoom(id)
 		if rec.Code != want.Code || !bytes.Equal(rec.Body.Bytes(), want.Body.Bytes()) {
 			t.Fatalf("id %s: got %d %s want %d %s", id, rec.Code, rec.Body.Bytes(), want.Code, want.Body.Bytes())

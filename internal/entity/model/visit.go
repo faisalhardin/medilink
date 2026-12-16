@@ -57,11 +57,11 @@ type DtlPatientVisitWithShortID struct {
 
 type GetDtlPatientVisitParams struct {
 	IDs                     []int64  `xorm:"'id' pk autoincr" json:"id"`
+	IDMstInstitution        int64    `xorm:"-" json:"-"`
 	IDsTrxPatientVisit      []int64  `xorm:"'id_trx_patient_visit'" json:"id_trx_patient_visit"`
 	IDsMstJourneyPoins      []int64  `xorm:"id_mst_journey_point" json:"-"`
 	ShortIDsMstJourneyPoins []string `xorm:"'short_id'" json:"journey_point_id"`
 	IDsMstServicePoint      []int64  `xorm:"id_mst_service_point" json:"service_point_id"`
-	IDMstInstitution        int64    `xorm:"id_mst_institution" json:"-"`
 	CommonRequestPayload
 }
 

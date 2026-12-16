@@ -16,6 +16,7 @@ type RoomLocationPort interface {
 
 const (
 	jobLocationCreate     = "location_create"
+	jobLocationUpdate     = "location_update"
 	jobLocationInactivate = "location_inactivate"
 )
 
