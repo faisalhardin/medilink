@@ -75,6 +75,10 @@ func (s *lockPatientDB) InsertDtlPatientVisit(context.Context, *model.DtlPatient
 	return nil
 }
 
+func (s *lockPatientDB) LockVisitRow(context.Context, int64, int64) error {
+	return nil
+}
+
 type stopInstitution struct {
 	institutionrepo.InstitutionDB
 }
@@ -395,16 +399,19 @@ func (t stepTx) Finish(*xorm.Session, *error) {}
 
 type stepPatient struct {
 	lockPatientDB
-	ev       *stepEvents
-	recorded *model.TrxPatientVisit
-	detail   *model.DtlPatientVisit
-	details  []model.DtlPatientVisitWithShortID
-	updated  *model.DtlPatientVisit
-	update   model.UpdatePatientVisitRequest
-	dtlParams model.GetDtlPatientVisitParams
+	ev         *stepEvents
+	recorded   *model.TrxPatientVisit
+	detail     *model.DtlPatientVisit
+	details    []model.DtlPatientVisitWithShortID
+	updated    *model.DtlPatientVisit
+	update     model.UpdatePatientVisitRequest
+	dtlParams  model.GetDtlPatientVisitParams
+	inserts    int
+	lockedVisit bool
 }
 
 func (p *stepPatient) GetDtlPatientVisit(ctx context.Context, params model.GetDtlPatientVisitParams) ([]model.DtlPatientVisitWithShortID, error) {
+	p.ev.add("dtl")
 	p.dtlParams = params
 	if p.details != nil {
 		return p.details, nil
@@ -431,9 +438,16 @@ func (p *stepPatient) RecordPatientVisit(_ context.Context, visit *model.TrxPati
 	return nil
 }
 
+func (p *stepPatient) LockVisitRow(context.Context, int64, int64) error {
+	p.ev.add("visit_lock")
+	p.lockedVisit = true
+	return nil
+}
+
 func (p *stepPatient) InsertDtlPatientVisit(_ context.Context, detail *model.DtlPatientVisit) error {
 	p.ev.add("detail")
 	p.insertedDetail = true
+	p.inserts++
 	copied := *detail
 	p.detail = &copied
 	return nil
@@ -693,58 +707,44 @@ func TestUpdatePatientVisit_MoveStoresStepRoom(t *testing.T) {
 	}
 }
 
-func TestUpdatePatientVisit_ReopenSameStepRoomKeepsNote(t *testing.T) {
-	uc, patient, _, _ := newStepUC([]int64{roomLinked})
-	patient.details = []model.DtlPatientVisitWithShortID{{
-		DtlPatientVisit: model.DtlPatientVisit{
-			ID: 11, IDTrxPatientVisit: testVisitID, IDMstJourneyPoint: 7, IDMstServicePoint: roomLinked,
-			Notes: json.RawMessage(`{"kept":true}`),
-		},
-	}}
-	err := uc.UpdatePatientVisit(adminCtx(), model.UpdatePatientVisitRequest{
-		ID:                     testVisitID,
-		ShortIDMstJourneyPoint: null.StringFrom("jp"),
-		IDMstServicePoint:      null.Int64From(roomLinked),
-	})
-	if err != nil {
-		t.Fatal(err)
+func TestUpdatePatientVisit_ReturnMoveInsertsStep(t *testing.T) {
+	uc, patient, _, ev := newStepUC([]int64{roomLinked, roomSecond})
+	move := func(room int64) {
+		t.Helper()
+		patient.detail = nil
+		patient.insertedDetail = false
+		err := uc.UpdatePatientVisit(adminCtx(), model.UpdatePatientVisitRequest{
+			ID:                     testVisitID,
+			ShortIDMstJourneyPoint: null.StringFrom("jp"),
+			IDMstServicePoint:      null.Int64From(room),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !patient.insertedDetail || patient.detail == nil || patient.detail.IDMstServicePoint != room {
+			t.Fatalf("move to %d detail=%+v", room, patient.detail)
+		}
 	}
-	if patient.insertedDetail || patient.detail != nil || patient.updatedDetail {
-		t.Fatalf("reopen wrote a note insert=%v detail=%v updated=%v", patient.insertedDetail, patient.detail != nil, patient.updatedDetail)
+	move(roomLinked)
+	move(roomSecond)
+	move(roomLinked)
+	if patient.inserts != 3 {
+		t.Fatalf("A→B→A inserts %d, want 3", patient.inserts)
 	}
-	if patient.dtlParams.IDMstInstitution != testInstitutionID {
-		t.Fatalf("reuse lookup clinic %d", patient.dtlParams.IDMstInstitution)
+	if !ev.before("visit_lock", "detail") {
+		t.Fatalf("lock order %v", ev.seq)
 	}
-	if !patient.updatedVisit {
-		t.Fatal("reopen did not move the visit")
-	}
-
-	uc, patient, _, _ = newStepUC([]int64{roomLinked, roomSecond})
-	patient.details = []model.DtlPatientVisitWithShortID{{
-		DtlPatientVisit: model.DtlPatientVisit{
-			ID: 11, IDTrxPatientVisit: testVisitID, IDMstJourneyPoint: 7, IDMstServicePoint: roomLinked,
-		},
-	}}
-	err = uc.UpdatePatientVisit(adminCtx(), model.UpdatePatientVisitRequest{
-		ID:                     testVisitID,
-		ShortIDMstJourneyPoint: null.StringFrom("jp"),
-		IDMstServicePoint:      null.Int64From(roomSecond),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	assertDetailRoom(t, patient.detail, roomSecond, nil)
 }
 
-func TestInsertVisitTouchpoint_SameStepRoomUpdatesNote(t *testing.T) {
-	uc, patient, _, _ := newStepUC([]int64{roomLinked})
+func TestInsertVisitTouchpoint_FillsEmptyPlaceholder(t *testing.T) {
+	uc, patient, _, ev := newStepUC([]int64{roomLinked})
 	patient.details = []model.DtlPatientVisitWithShortID{{
 		DtlPatientVisit: model.DtlPatientVisit{
 			ID: 11, IDTrxPatientVisit: testVisitID, IDMstJourneyPoint: 7, IDMstServicePoint: roomLinked,
-			Notes: json.RawMessage(`{"old":true}`),
+			Notes: json.RawMessage(`null`),
 		},
 	}}
-	notes := json.RawMessage(`{"new":true}`)
+	notes := json.RawMessage(`{"blocks":[{"type":"paragraph","data":{"text":"Nyeri"}}]}`)
 	got, err := uc.InsertVisitTouchpoint(adminCtx(), model.DtlPatientVisitRequest{
 		IDTrxPatientVisit: testVisitID,
 		IDMstJourneyPoint: "jp",
@@ -755,16 +755,46 @@ func TestInsertVisitTouchpoint_SameStepRoomUpdatesNote(t *testing.T) {
 		t.Fatal(err)
 	}
 	if patient.insertedDetail || patient.detail != nil {
-		t.Fatal("same step and room inserted a note")
+		t.Fatal("placeholder fill inserted a row")
 	}
 	if patient.dtlParams.IDMstInstitution != testInstitutionID {
 		t.Fatalf("reuse lookup clinic %d", patient.dtlParams.IDMstInstitution)
+	}
+	if !patient.lockedVisit || !ev.before("visit_lock", "dtl") {
+		t.Fatalf("lock order %v", ev.seq)
 	}
 	if !patient.updatedDetail || patient.updated == nil || patient.updated.ID != 11 || string(patient.updated.Notes) != string(notes) {
 		t.Fatalf("updated %+v", patient.updated)
 	}
 	if got.ID != 11 {
 		t.Fatalf("returned id %d", got.ID)
+	}
+}
+
+func TestInsertVisitTouchpoint_ExistingNotesConflict(t *testing.T) {
+	uc, patient, _, _ := newStepUC([]int64{roomLinked})
+	kept := json.RawMessage(`{"blocks":[{"type":"paragraph","data":{"text":"Kept"}}]}`)
+	patient.details = []model.DtlPatientVisitWithShortID{{
+		DtlPatientVisit: model.DtlPatientVisit{
+			ID: 11, IDTrxPatientVisit: testVisitID, IDMstJourneyPoint: 7, IDMstServicePoint: roomLinked,
+			Notes: kept,
+		},
+	}}
+	_, err := uc.InsertVisitTouchpoint(adminCtx(), model.DtlPatientVisitRequest{
+		IDTrxPatientVisit: testVisitID,
+		IDMstJourneyPoint: "jp",
+		IDMstServicePoint: null.Int64From(roomLinked),
+		Notes:             json.RawMessage(`{"blocks":[{"type":"paragraph","data":{"text":"Overwrite"}}]}`),
+	})
+	var em *commonerr.ErrorMessage
+	if !errors.As(err, &em) || em.Code != 409 || len(em.ErrorList) == 0 || em.ErrorList[0].ErrorName != "note_exists" {
+		t.Fatalf("err %+v", err)
+	}
+	if patient.updatedDetail || patient.insertedDetail {
+		t.Fatal("conflict wrote the note")
+	}
+	if string(patient.details[0].Notes) != string(kept) {
+		t.Fatalf("notes changed to %s", patient.details[0].Notes)
 	}
 }
 

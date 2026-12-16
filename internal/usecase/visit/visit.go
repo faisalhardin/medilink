@@ -447,21 +447,20 @@ func (u *VisitUC) UpdatePatientVisit(ctx context.Context, req model.UpdatePatien
 	req.IDMstJourneyPoint = null.Int64From(journeyPoint.ID)
 	req.IDMstServicePoint = null.Int64From(roomID)
 
-	existing, err := u.noteForStepRoom(ctx, userDetail.InstitutionID, req.ID, journeyPoint.ID, roomID)
-	if err != nil {
+	if err = u.PatientDB.LockVisitRow(ctx, userDetail.InstitutionID, req.ID); err != nil {
 		return errors.Wrap(err, WrapMsgUpdatePatientVisit)
 	}
-	if existing == nil {
-		visitDetail := model.DtlPatientVisit{
-			IDTrxPatientVisit: req.ID,
-			JourneyPointName:  journeyPoint.Name,
-			IDMstJourneyPoint: journeyPoint.ID,
-			IDMstServicePoint: roomID,
-		}
-		visitDetail.AddContributor(userDetail.Email)
-		if err = u.PatientDB.InsertDtlPatientVisit(ctx, &visitDetail); err != nil {
-			return errors.Wrap(err, WrapMsgUpdatePatientVisit)
-		}
+
+	// Every move inserts a step row (BE-7), including a return to an earlier stage and room.
+	visitDetail := model.DtlPatientVisit{
+		IDTrxPatientVisit: req.ID,
+		JourneyPointName:  journeyPoint.Name,
+		IDMstJourneyPoint: journeyPoint.ID,
+		IDMstServicePoint: roomID,
+	}
+	visitDetail.AddContributor(userDetail.Email)
+	if err = u.PatientDB.InsertDtlPatientVisit(ctx, &visitDetail); err != nil {
+		return errors.Wrap(err, WrapMsgUpdatePatientVisit)
 	}
 
 	_, err = u.PatientDB.UpdatePatientVisit(ctx, req)
@@ -547,6 +546,19 @@ func (u *VisitUC) noteForStepRoom(ctx context.Context, clinicID, visitID, journe
 	return latest, nil
 }
 
+// notesAreEmpty is true for the placeholder a move creates (nil / JSON null / {}).
+func notesAreEmpty(notes json.RawMessage) bool {
+	if len(notes) == 0 {
+		return true
+	}
+	switch string(notes) {
+	case "null", "{}", `{"blocks":[]}`:
+		return true
+	default:
+		return false
+	}
+}
+
 func (u *VisitUC) UpsertVisitTouchpoint(ctx context.Context, req model.DtlPatientVisitRequest) (dtlPatientVisit model.DtlPatientVisitWithShortID, err error) {
 	if req.ID > 0 {
 		return u.UpdateVisitTouchpoint(ctx, req)
@@ -601,12 +613,22 @@ func (u *VisitUC) InsertVisitTouchpoint(ctx context.Context, req model.DtlPatien
 		return
 	}
 
+	if err = u.PatientDB.LockVisitRow(ctx, userDetail.InstitutionID, req.IDTrxPatientVisit); err != nil {
+		err = errors.Wrap(err, WrapMsgInsertVisitTouchpoint)
+		return
+	}
+
 	existing, err := u.noteForStepRoom(ctx, userDetail.InstitutionID, req.IDTrxPatientVisit, mstJourneyPoint.ID, roomID)
 	if err != nil {
 		err = errors.Wrap(err, WrapMsgInsertVisitTouchpoint)
 		return
 	}
 	if existing != nil {
+		if !notesAreEmpty(existing.Notes) {
+			err = commonerr.SetNewError(http.StatusConflict, "note_exists",
+				fmt.Sprintf("a note already exists for this step and room; id=%d", existing.ID))
+			return
+		}
 		if _, err = existing.AddContributor(user.Email); err != nil {
 			return
 		}

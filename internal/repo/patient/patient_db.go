@@ -25,6 +25,7 @@ const (
 	WrapMsgRecordPatientVisit               = WrapErrMsgPrefix + "RecordPatientVisit"
 	WrapMsgGetPatientVisitRecordByPatientID = WrapErrMsgPrefix + "GetPatientVisitRecordByPatientID"
 	WrapMsgGetPatientVisitsByID             = WrapErrMsgPrefix + "GetPatientVisitsByID"
+	WrapMsgLockVisitRow                     = WrapErrMsgPrefix + "LockVisitRow"
 	WrapMsgUpdatePatientVisit               = WrapErrMsgPrefix + "UpdatePatientVisit"
 	WrapMsgDeletePatientVisit               = WrapErrMsgPrefix + "DeletePatientVisit"
 	WrapMsgUpdatePatient                    = WrapErrMsgPrefix + "UpdatePatient"
@@ -243,6 +244,24 @@ func (c *Conn) GetPatientVisitsByID(ctx context.Context, visitID int64) (mstPati
 	}
 
 	return
+}
+
+func (c *Conn) LockVisitRow(ctx context.Context, clinicID, visitID int64) error {
+	if clinicID <= 0 || visitID <= 0 {
+		return errors.Wrap(constant.ErrorNoAffectedRow, WrapMsgLockVisitRow)
+	}
+	var id int64
+	has, err := c.session(ctx).SQL(
+		`SELECT id FROM `+model.TrxPatientVisitTableName+` WHERE id = ? AND id_mst_institution = ? FOR UPDATE`,
+		visitID, clinicID,
+	).Get(&id)
+	if err != nil {
+		return errors.Wrap(err, WrapMsgLockVisitRow)
+	}
+	if !has {
+		return errors.Wrap(constant.ErrorNoAffectedRow, WrapMsgLockVisitRow)
+	}
+	return nil
 }
 
 func (c *Conn) GetPatientVisits(ctx context.Context, params model.GetPatientVisitParams) (trxPatientVisit []model.GetPatientVisitResponse, err error) {
