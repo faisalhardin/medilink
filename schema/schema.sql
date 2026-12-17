@@ -735,33 +735,52 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_trx_anamnesa_visit
 
 -- Transactional outbox queue for async SatuSehat FHIR submissions
 DO $$ BEGIN
-    CREATE TYPE satusehat_event_type AS ENUM ('diagnosis_save', 'anamnesa_save');
+    CREATE TYPE satusehat_event_type AS ENUM (
+        'diagnosis_save',
+        'anamnesa_save',
+        'location_create',
+        'location_update',
+        'location_inactivate'
+    );
 EXCEPTION WHEN duplicate_object THEN NULL;
 END $$;
 
 DO $$ BEGIN
-    CREATE TYPE satusehat_queue_status AS ENUM ('pending', 'processing', 'done', 'failed');
+    CREATE TYPE satusehat_queue_status AS ENUM (
+        'pending',
+        'processing',
+        'done',
+        'failed',
+        'cancelled'
+    );
 EXCEPTION WHEN duplicate_object THEN NULL;
 END $$;
 
 CREATE TABLE IF NOT EXISTS mdl_trx_satusehat_queue (
-    id              UUID                    PRIMARY KEY DEFAULT gen_random_uuid(),
-    visit_id        BIGINT                  NOT NULL,
-    institution_id  BIGINT                  NOT NULL,
-    event_type      satusehat_event_type    NOT NULL,
-    payload         JSONB                   NOT NULL DEFAULT '{}',
-    status          satusehat_queue_status  NOT NULL DEFAULT 'pending',
-    attempts        SMALLINT                NOT NULL DEFAULT 0,
-    last_error      TEXT,
-    process_after   TIMESTAMP               DEFAULT NOW(),
-    created_at      TIMESTAMP               DEFAULT NOW(),
-    updated_at      TIMESTAMP               DEFAULT NOW()
+    id               UUID                    PRIMARY KEY DEFAULT gen_random_uuid(),
+    visit_id         BIGINT                  NULL,
+    institution_id   BIGINT                  NOT NULL,
+    event_type       satusehat_event_type    NOT NULL,
+    payload          JSONB                   NOT NULL DEFAULT '{}',
+    status           satusehat_queue_status  NOT NULL DEFAULT 'pending',
+    attempts         SMALLINT                NOT NULL DEFAULT 0,
+    last_error       TEXT,
+    process_after    TIMESTAMPTZ             DEFAULT NOW(),
+    created_at       TIMESTAMPTZ             DEFAULT NOW(),
+    updated_at       TIMESTAMPTZ             DEFAULT NOW(),
+    service_point_id BIGINT                  NULL,
+    from_clear       BOOLEAN                 NOT NULL DEFAULT false
 );
 
 -- Partial index — worker scans only pending rows ordered by process_after
 CREATE INDEX IF NOT EXISTS idx_satusehat_queue_pending
     ON mdl_trx_satusehat_queue(process_after)
     WHERE status = 'pending';
+
+-- One in-flight Location job per room and event type.
+CREATE UNIQUE INDEX IF NOT EXISTS uq_satusehat_queue_active_job
+    ON mdl_trx_satusehat_queue (service_point_id, event_type)
+    WHERE status IN ('pending', 'processing');
 
 
 -- ---- 20260429_add_illness_history_allergy_vitals_pain_to_trx_anamnesa.sql ----
@@ -1455,4 +1474,60 @@ CREATE INDEX IF NOT EXISTS idx_service_point_board
 CREATE INDEX IF NOT EXISTS idx_patient_visit_service_point
     ON mdl_trx_patient_visit (id_mst_service_point, id_mst_institution)
     WHERE delete_time IS NULL AND id_mst_service_point IS NOT NULL;
+
+
+-- ---- satusehat location store (C2) ----
+-- Desired state for mdl_satusehat_credential and mdl_satusehat_location.
+-- No foreign keys. Enum value lists live on the CREATE TYPE statements above.
+
+CREATE TABLE IF NOT EXISTS mdl_satusehat_credential (
+    id                       BIGSERIAL    PRIMARY KEY,
+    id_mst_institution       BIGINT       NOT NULL,
+    organization_id          TEXT         NOT NULL,
+    client_id                TEXT         NOT NULL,
+    client_secret_enc        BYTEA        NOT NULL,
+    key_version              INTEGER      NOT NULL,
+    sending_enabled          BOOLEAN      NOT NULL DEFAULT false,
+    last_tested_at           TIMESTAMPTZ  NULL,
+    last_test_status         TEXT         NULL,
+    updated_by               BIGINT       NOT NULL,
+    updated_at               TIMESTAMPTZ  NOT NULL,
+    sending_changed_by       BIGINT       NULL,
+    sending_changed_at       TIMESTAMPTZ  NULL,
+    clearing                 BOOLEAN      NOT NULL DEFAULT false,
+    portal_list              JSONB        NULL,
+    portal_list_dismissed_by BIGINT       NULL,
+    portal_list_dismissed_at TIMESTAMPTZ  NULL,
+    create_time              TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    update_time              TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    delete_time              TIMESTAMPTZ  NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_satusehat_credential_institution
+    ON mdl_satusehat_credential (id_mst_institution)
+    WHERE delete_time IS NULL;
+
+CREATE TABLE IF NOT EXISTS mdl_satusehat_location (
+    id                   BIGSERIAL    PRIMARY KEY,
+    id_mst_service_point BIGINT       NOT NULL,
+    id_mst_institution   BIGINT       NOT NULL,
+    location_id          TEXT         NULL,
+    sync_status          TEXT         NOT NULL DEFAULT 'pending',
+    last_error           TEXT         NULL,
+    attempt_count        INTEGER      NOT NULL DEFAULT 0,
+    last_attempt_at      TIMESTAMPTZ  NULL,
+    last_job_type        TEXT         NULL,
+    synced_name          TEXT         NULL,
+    from_clear           BOOLEAN      NOT NULL DEFAULT false,
+    failure_kind         TEXT         NULL CHECK (failure_kind IN ('needs_fixing', 'retries_exhausted')),
+    next_attempt_at      TIMESTAMPTZ  NULL,
+    create_time          TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    update_time          TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_satusehat_location_service_point
+    ON mdl_satusehat_location (id_mst_service_point);
+
+CREATE INDEX IF NOT EXISTS ix_satusehat_location_institution_status
+    ON mdl_satusehat_location (id_mst_institution, sync_status);
 
