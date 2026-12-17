@@ -561,9 +561,17 @@ func notesAreEmpty(notes json.RawMessage) bool {
 	if len(obj) == 0 {
 		return true
 	}
+	for k := range obj {
+		if k != "blocks" && k != "time" && k != "version" {
+			return false
+		}
+	}
 	blocks, ok := obj["blocks"]
 	if !ok {
 		return false
+	}
+	if string(blocks) == "null" {
+		return true
 	}
 	var arr []json.RawMessage
 	if err := json.Unmarshal(blocks, &arr); err != nil {

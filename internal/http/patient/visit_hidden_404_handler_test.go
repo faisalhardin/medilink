@@ -61,6 +61,8 @@ type wireVisitDB struct {
 	stock         int64
 }
 
+func (d *wireVisitDB) LockVisitRow(context.Context, int64, int64) error { return nil }
+
 func (d *wireVisitDB) GetPatients(context.Context, model.GetPatientParams) ([]model.MstPatientInstitution, error) {
 	return []model.MstPatientInstitution{{ID: 5}}, nil
 }
