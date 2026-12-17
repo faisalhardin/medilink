@@ -795,6 +795,40 @@ func TestInsertVisitTouchpoint_ExistingNotesConflict(t *testing.T) {
 	}
 }
 
+func TestInsertVisitTouchpoint_LegacyTextConflicts(t *testing.T) {
+	cases := []string{
+		`{"text":"legacy"}`,
+		`{"text":"x","blocks":null}`,
+		`{"text":"x","blocks":[]}`,
+	}
+	for _, keptStr := range cases {
+		keptStr := keptStr
+		t.Run(keptStr, func(t *testing.T) {
+			uc, patient, _, _ := newStepUC([]int64{roomLinked})
+			kept := json.RawMessage(keptStr)
+			patient.details = []model.DtlPatientVisitWithShortID{{
+				DtlPatientVisit: model.DtlPatientVisit{
+					ID: 11, IDTrxPatientVisit: testVisitID, IDMstJourneyPoint: 7, IDMstServicePoint: roomLinked,
+					Notes: kept,
+				},
+			}}
+			_, err := uc.InsertVisitTouchpoint(adminCtx(), model.DtlPatientVisitRequest{
+				IDTrxPatientVisit: testVisitID,
+				IDMstJourneyPoint: "jp",
+				IDMstServicePoint: null.Int64From(roomLinked),
+				Notes:             json.RawMessage(`{"blocks":[{"type":"paragraph","data":{"text":"Overwrite"}}]}`),
+			})
+			assertNoteExists(t, err, 11)
+			if patient.updatedDetail || patient.insertedDetail {
+				t.Fatal("conflict wrote the note")
+			}
+			if string(patient.details[0].Notes) != string(kept) {
+				t.Fatalf("notes changed to %s", patient.details[0].Notes)
+			}
+		})
+	}
+}
+
 func TestInsertVisitTouchpoint_NoNotesFieldLeavesContent(t *testing.T) {
 	uc, patient, _, _ := newStepUC([]int64{roomLinked})
 	kept := json.RawMessage(`{"blocks":[{"type":"paragraph","data":{"text":"Kept"}}]}`)
@@ -847,19 +881,30 @@ func TestNotesAreEmpty(t *testing.T) {
 		{"{}", true},
 		{`{"blocks":[]}`, true},
 		{`{"blocks": []}`, true},
+		{`{"blocks":null}`, true},
 		{`{"time":1,"blocks":[],"version":"2.x"}`, true},
-		{`{"time":1,"version":"2.x"}`, true},
+		{`{"time":1,"version":"2.x","blocks":[]}`, true},
+		{`{"time":1,"version":"2.x"}`, false},
+		{`{"text":"legacy"}`, false},
+		{`{"text":"x","blocks":null}`, false},
+		{`{"text":"x","blocks":[]}`, false},
+		{`{"text":"","blocks":[]}`, false},
+		{`{"blocks":{"text":"x"}}`, false},
+		{`{"blocks":"nope"}`, false},
 		{`{"blocks":[{"type":"paragraph","data":{"text":"x"}}]}`, false},
 		{`not-json`, false},
 	}
 	for _, tc := range cases {
-		var in json.RawMessage
-		if tc.in != "" {
-			in = json.RawMessage(tc.in)
-		}
-		if got := notesAreEmpty(in); got != tc.want {
-			t.Fatalf("%q got %v want %v", tc.in, got, tc.want)
-		}
+		tc := tc
+		t.Run(tc.in, func(t *testing.T) {
+			var in json.RawMessage
+			if tc.in != "" {
+				in = json.RawMessage(tc.in)
+			}
+			if got := notesAreEmpty(in); got != tc.want {
+				t.Fatalf("got %v want %v", got, tc.want)
+			}
+		})
 	}
 }
 

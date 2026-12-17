@@ -548,8 +548,8 @@ func (u *VisitUC) noteForStepRoom(ctx context.Context, clinicID, visitID, journe
 	return latest, nil
 }
 
-// notesAreEmpty is true when the stored note has no Editor.js blocks (placeholder or empty editor).
-// Invalid JSON counts as content so we never overwrite opaque payloads by mistake.
+// notesAreEmpty is true for a nil payload, JSON null, {}, or blocks that are [] or null.
+// A missing blocks key, a non-array blocks value, and invalid JSON count as content.
 func notesAreEmpty(notes json.RawMessage) bool {
 	if len(notes) == 0 {
 		return true
@@ -561,8 +561,16 @@ func notesAreEmpty(notes json.RawMessage) bool {
 	if len(obj) == 0 {
 		return true
 	}
+	for k := range obj {
+		if k != "blocks" && k != "time" && k != "version" {
+			return false
+		}
+	}
 	blocks, ok := obj["blocks"]
 	if !ok {
+		return false
+	}
+	if string(blocks) == "null" {
 		return true
 	}
 	var arr []json.RawMessage
