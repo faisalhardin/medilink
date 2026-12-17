@@ -2,6 +2,7 @@ package satusehat
 
 import (
 	"context"
+	"database/sql"
 	"time"
 
 	satusehatmodel "github.com/faisalhardin/medilink/internal/entity/model/satusehat"
@@ -37,10 +38,14 @@ func NewQueueDB(db *xormlib.DBConnect) satusehatrepo.QueueDB {
 // fresh master-engine session. Enqueue MUST see the caller's TX — it is the
 // entire point of the transactional outbox pattern.
 func (c *Conn) writeSession(ctx context.Context) *xorm.Session {
+	return dbSession(ctx, c.DB)
+}
+
+func dbSession(ctx context.Context, db *xormlib.DBConnect) *xorm.Session {
 	if s := xormlib.GetDBSession(ctx); s != nil {
 		return s
 	}
-	return c.DB.MasterDB.Context(ctx)
+	return db.MasterDB.Context(ctx)
 }
 
 // Enqueue writes a pending outbox row. Status defaults to 'pending'; the
@@ -66,14 +71,14 @@ func (c *Conn) Enqueue(ctx context.Context, entry *satusehatmodel.SatuSehatQueue
 	const sql = `
 		INSERT INTO mdl_trx_satusehat_queue
 		(id, visit_id, institution_id, event_type, payload, status, attempts,
-		 last_error, process_after, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?::jsonb, ?, ?, ?, COALESCE(?, NOW()), NOW(), NOW())
+		 last_error, process_after, created_at, updated_at, service_point_id, from_clear)
+		VALUES (?, ?, ?, ?, ?::jsonb, ?, ?, ?, COALESCE(?, NOW()), NOW(), NOW(), ?, ?)
 		RETURNING created_at, updated_at, process_after
 	`
 
 	res, err := c.writeSession(ctx).SQL(sql,
 		entry.ID,
-		entry.VisitID,
+		nullInt64Arg(entry.VisitID),
 		entry.InstitutionID,
 		entry.EventType,
 		string(entry.Payload),
@@ -81,6 +86,8 @@ func (c *Conn) Enqueue(ctx context.Context, entry *satusehatmodel.SatuSehatQueue
 		entry.Attempts,
 		entry.LastError,
 		nullTime(entry.ProcessAfter),
+		nullInt64Arg(entry.ServicePointID),
+		entry.FromClear,
 	).QueryInterface()
 	if err != nil {
 		return errors.Wrap(err, WrapMsgEnqueue)
@@ -123,7 +130,7 @@ func (c *Conn) ClaimPendingBatch(ctx context.Context, limit int) ([]satusehatmod
 		WHERE q.id = c.id
 		RETURNING q.id, q.visit_id, q.institution_id, q.event_type, q.payload,
 		          q.status, q.attempts, q.last_error, q.process_after,
-		          q.created_at, q.updated_at
+		          q.created_at, q.updated_at, q.service_point_id, q.from_clear
 	`
 
 	var rows []satusehatmodel.SatuSehatQueueEntry
@@ -178,9 +185,43 @@ func nullTime(t time.Time) interface{} {
 	return t
 }
 
+func nullInt64Arg(v sql.NullInt64) interface{} {
+	if !v.Valid {
+		return nil
+	}
+	return v.Int64
+}
+
+func nullStringArg(v sql.NullString) interface{} {
+	if !v.Valid {
+		return nil
+	}
+	return v.String
+}
+
+func nullTimeArg(v sql.NullTime) interface{} {
+	if !v.Valid {
+		return nil
+	}
+	return v.Time
+}
+
 func toTime(v interface{}) time.Time {
 	if t, ok := v.(time.Time); ok {
 		return t
 	}
 	return time.Time{}
+}
+
+func toInt64(v interface{}) int64 {
+	switch n := v.(type) {
+	case int64:
+		return n
+	case int32:
+		return int64(n)
+	case int:
+		return int64(n)
+	default:
+		return 0
+	}
 }

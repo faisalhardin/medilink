@@ -1,0 +1,14 @@
+-- Modify "mdl_trx_satusehat_queue" table
+ALTER TABLE "mdl_trx_satusehat_queue" ALTER COLUMN "visit_id" DROP NOT NULL, ALTER COLUMN "process_after" TYPE timestamptz, ALTER COLUMN "created_at" TYPE timestamptz, ALTER COLUMN "updated_at" TYPE timestamptz, ADD COLUMN "service_point_id" bigint NULL, ADD COLUMN "from_clear" boolean NOT NULL DEFAULT false;
+-- Create index "uq_satusehat_queue_active_job" to table: "mdl_trx_satusehat_queue"
+CREATE UNIQUE INDEX "uq_satusehat_queue_active_job" ON "mdl_trx_satusehat_queue" ("service_point_id", "event_type") WHERE (status = ANY (ARRAY['pending'::satusehat_queue_status, 'processing'::satusehat_queue_status]));
+-- Create "mdl_satusehat_credential" table
+CREATE TABLE "mdl_satusehat_credential" ("id" bigserial NOT NULL, "id_mst_institution" bigint NOT NULL, "organization_id" text NOT NULL, "client_id" text NOT NULL, "client_secret_enc" bytea NOT NULL, "key_version" integer NOT NULL, "sending_enabled" boolean NOT NULL DEFAULT false, "last_tested_at" timestamptz NULL, "last_test_status" text NULL, "updated_by" bigint NOT NULL, "updated_at" timestamptz NOT NULL, "sending_changed_by" bigint NULL, "sending_changed_at" timestamptz NULL, "clearing" boolean NOT NULL DEFAULT false, "portal_list" jsonb NULL, "portal_list_dismissed_by" bigint NULL, "portal_list_dismissed_at" timestamptz NULL, "create_time" timestamptz NOT NULL DEFAULT now(), "update_time" timestamptz NOT NULL DEFAULT now(), "delete_time" timestamptz NULL, PRIMARY KEY ("id"));
+-- Create index "uq_satusehat_credential_institution" to table: "mdl_satusehat_credential"
+CREATE UNIQUE INDEX "uq_satusehat_credential_institution" ON "mdl_satusehat_credential" ("id_mst_institution") WHERE (delete_time IS NULL);
+-- Create "mdl_satusehat_location" table
+CREATE TABLE "mdl_satusehat_location" ("id" bigserial NOT NULL, "id_mst_service_point" bigint NOT NULL, "id_mst_institution" bigint NOT NULL, "location_id" text NULL, "sync_status" text NOT NULL DEFAULT 'pending', "last_error" text NULL, "attempt_count" integer NOT NULL DEFAULT 0, "last_attempt_at" timestamptz NULL, "last_job_type" text NULL, "synced_name" text NULL, "from_clear" boolean NOT NULL DEFAULT false, "failure_kind" text NULL, "next_attempt_at" timestamptz NULL, "create_time" timestamptz NOT NULL DEFAULT now(), "update_time" timestamptz NOT NULL DEFAULT now(), PRIMARY KEY ("id"), CONSTRAINT "mdl_satusehat_location_failure_kind_check" CHECK (failure_kind = ANY (ARRAY['needs_fixing'::text, 'retries_exhausted'::text])));
+-- Create index "ix_satusehat_location_institution_status" to table: "mdl_satusehat_location"
+CREATE INDEX "ix_satusehat_location_institution_status" ON "mdl_satusehat_location" ("id_mst_institution", "sync_status");
+-- Create index "uq_satusehat_location_service_point" to table: "mdl_satusehat_location"
+CREATE UNIQUE INDEX "uq_satusehat_location_service_point" ON "mdl_satusehat_location" ("id_mst_service_point");
