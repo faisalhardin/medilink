@@ -2,7 +2,6 @@ package product
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/faisalhardin/medilink/internal/entity/model"
 	xormlib "github.com/faisalhardin/medilink/internal/library/db/xorm"
@@ -49,7 +48,7 @@ func (c *Conn) FindMstProductByParams(ctx context.Context, request model.MstProd
 	}
 
 	if len(request.Name) > 0 {
-		session.Where(fmt.Sprintf("mmp.name ilike '%%%s%%'", request.Name))
+		session.Where("mmp.name ILIKE ?", "%"+request.Name+"%")
 	}
 
 	err = session.Find(&products)
