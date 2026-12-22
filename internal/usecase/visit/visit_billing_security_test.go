@@ -1,24 +1,23 @@
 package visit
 
 import (
-	"database/sql"
 	"testing"
 )
 
-func TestToNullFloat64_Zero(t *testing.T) {
-	result := toNullFloat64(0)
-	if result.Valid {
-		t.Fatal("expected invalid for zero value")
+func TestToNullableFloat64_Zero(t *testing.T) {
+	result := toNullableFloat64(0)
+	if result != nil {
+		t.Fatal("expected nil for zero value")
 	}
 }
 
-func TestToNullFloat64_NonZero(t *testing.T) {
-	result := toNullFloat64(100.50)
-	if !result.Valid {
-		t.Fatal("expected valid for non-zero value")
+func TestToNullableFloat64_NonZero(t *testing.T) {
+	result := toNullableFloat64(100.50)
+	if result == nil {
+		t.Fatal("expected non-nil for non-zero value")
 	}
-	if result.Float64 != 100.50 {
-		t.Fatalf("expected 100.50, got %f", result.Float64)
+	if *result != 100.50 {
+		t.Fatalf("expected 100.50, got %f", *result)
 	}
 }
 
@@ -63,26 +62,30 @@ func TestCalculateTotalPriceWithDiscount_DecimalPrecision(t *testing.T) {
 	}
 }
 
-func TestNullFloat64_AdjustedPriceHandling(t *testing.T) {
+func TestNullableFloat64_AdjustedPriceHandling(t *testing.T) {
 	tests := []struct {
 		name     string
-		adj      sql.NullFloat64
+		adj      *float64
 		expected float64
 	}{
-		{"valid non-zero", sql.NullFloat64{Valid: true, Float64: 150.0}, 150.0},
-		{"valid zero", sql.NullFloat64{Valid: true, Float64: 0}, 0},
-		{"invalid", sql.NullFloat64{Valid: false}, 0},
+		{"non-nil non-zero", ptr(150.0), 150.0},
+		{"non-nil zero", ptr(0.0), 0.0},
+		{"nil", nil, 0},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			var result float64
-			if tc.adj.Valid {
-				result = tc.adj.Float64
+			if tc.adj != nil {
+				result = *tc.adj
 			}
 			if result != tc.expected {
 				t.Fatalf("expected %f, got %f", tc.expected, result)
 			}
 		})
 	}
+}
+
+func ptr(f float64) *float64 {
+	return &f
 }

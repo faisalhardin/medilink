@@ -26,23 +26,14 @@ import (
 	"golang.org/x/sync/errgroup"
 )
 
-// toNullFloat64 converts a float64 to sql.NullFloat64, treating 0 as NULL
+// toNullableFloat64 converts a float64 to *float64, treating 0 as nil
 // to preserve proper commission calculation semantics where adjusted_price = NULL
 // means "use total_price" via COALESCE(adjusted_price, total_price).
-func toNullFloat64(v float64) sql.NullFloat64 {
+func toNullableFloat64(v float64) *float64 {
 	if v == 0 {
-		return sql.NullFloat64{}
+		return nil
 	}
-	return sql.NullFloat64{Float64: v, Valid: true}
-}
-
-// toNullFloat64AllowZero converts a float64 to sql.NullFloat64, keeping 0 as valid
-// for cases where explicitly setting adjusted_price = 0 is legitimate (fully discounted).
-func toNullFloat64AllowZero(v float64, wasSet bool) sql.NullFloat64 {
-	if !wasSet {
-		return sql.NullFloat64{}
-	}
-	return sql.NullFloat64{Float64: v, Valid: true}
+	return &v
 }
 
 // calculateTotalPriceWithDiscount computes total_price applying discounts consistently.
@@ -933,7 +924,7 @@ func (u *VisitUC) InsertVisitProduct(ctx context.Context, req model.InsertTrxVis
 		}
 
 		// Convert adjusted_price to nullable: 0 means NULL (use total_price for commission)
-		adjustedPriceNull := toNullFloat64(requestedAdjustedPrice)
+		adjustedPriceNull := toNullableFloat64(requestedAdjustedPrice)
 
 		// Insert the visit product record into the database
 		err = u.PatientDB.InsertTrxVisitProduct(ctx, &model.TrxVisitProduct{
@@ -1039,7 +1030,7 @@ func (u *VisitUC) UpsertVisitProduct(ctx context.Context, req model.UpsertTrxVis
 				DiscountRate:            requestedProduct.DiscountRate,
 				DiscountPrice:           requestedProduct.DiscountPrice,
 				TotalPrice:              float64(requestedProduct.TotalPrice),
-				AdjustedPrice:           toNullFloat64(requestedProduct.AdjustedPrice),
+				AdjustedPrice:           toNullableFloat64(requestedProduct.AdjustedPrice),
 			},
 				productStock,
 				requestedProduct)
@@ -1051,9 +1042,13 @@ func (u *VisitUC) UpsertVisitProduct(ctx context.Context, req model.UpsertTrxVis
 
 		// Check if quantity changed OR pricing/discount fields changed
 		quantityChanged := requestedProduct.Quantity != orderedProduct.Quantity
+		existingAdjustedPrice := float64(0)
+		if orderedProduct.AdjustedPrice != nil {
+			existingAdjustedPrice = *orderedProduct.AdjustedPrice
+		}
 		pricingChanged := requestedProduct.DiscountRate != orderedProduct.DiscountRate ||
 			requestedProduct.DiscountPrice != orderedProduct.DiscountPrice ||
-			requestedProduct.AdjustedPrice != orderedProduct.AdjustedPrice.Float64
+			requestedProduct.AdjustedPrice != existingAdjustedPrice
 
 		if quantityChanged || pricingChanged {
 			err = u.orderProduct(
@@ -1124,7 +1119,7 @@ func (u *VisitUC) orderProduct(ctx context.Context,
 	}
 
 	existingProduct.Quantity = productRequest.Quantity
-	existingProduct.AdjustedPrice = toNullFloat64(productRequest.AdjustedPrice)
+	existingProduct.AdjustedPrice = toNullableFloat64(productRequest.AdjustedPrice)
 	existingProduct.DiscountPrice = productRequest.DiscountPrice
 	existingProduct.DiscountRate = productRequest.DiscountRate
 

@@ -1,7 +1,6 @@
 package model
 
 import (
-	"database/sql"
 	"time"
 
 	customtime "github.com/faisalhardin/medilink/pkg/type/time"
@@ -55,7 +54,7 @@ type TrxVisitProduct struct {
 	DiscountRate            float64         `xorm:"'discount_rate'" json:"discount_rate"`
 	DiscountPrice           float64         `xorm:"'discount_price'" json:"discount_price"`
 	TotalPrice              float64         `xorm:"'total_price'" json:"total_price"`
-	AdjustedPrice           sql.NullFloat64 `xorm:"'adjusted_price' null" json:"adjusted_price"`
+	AdjustedPrice           *float64        `xorm:"'adjusted_price' null" json:"adjusted_price"`
 	CreateTime              time.Time       `json:"-" xorm:"'create_time' created"`
 	UpdateTime              time.Time       `json:"-" xorm:"'update_time' updated"`
 	DeleteTime              *time.Time      `json:"-" xorm:"'delete_time' deleted"`
