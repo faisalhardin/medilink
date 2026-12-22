@@ -28,6 +28,7 @@ type lockPatientDB struct {
 	deletedVisit   bool
 	updatedDetail  bool
 	insertedDetail bool
+	lockedVisitRow bool
 }
 
 func (s *lockPatientDB) GetPatientVisitsByID(context.Context, int64) (model.TrxPatientVisit, error) {
@@ -76,6 +77,7 @@ func (s *lockPatientDB) InsertDtlPatientVisit(context.Context, *model.DtlPatient
 }
 
 func (s *lockPatientDB) LockVisitRow(context.Context, int64, int64) error {
+	s.lockedVisitRow = true
 	return nil
 }
 
@@ -334,6 +336,26 @@ func TestArchivePatientVisit_LockedAndUnlocked(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unlocked archive %v", err)
 	}
+	if !openDB.deletedVisit {
+		t.Fatal("unlocked visit did not archive")
+	}
+}
+
+func TestArchivePatientVisit_AcquiresRowLockBeforeArchive(t *testing.T) {
+	openDB := &lockPatientDB{visit: openVisitRow()}
+	uc := &VisitUC{PatientDB: openDB, Transaction: noopTx{}, InstitutionRepo: stopInstitution{}}
+
+	err := uc.ArchivePatientVisit(adminCtx(), model.ArchivePatientVisitRequest{ID: testVisitID})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	// Verify row lock was acquired
+	if !openDB.lockedVisitRow {
+		t.Fatal("ArchivePatientVisit must acquire row lock (FOR UPDATE) inside transaction before archive")
+	}
+
+	// Verify the visit was deleted
 	if !openDB.deletedVisit {
 		t.Fatal("unlocked visit did not archive")
 	}

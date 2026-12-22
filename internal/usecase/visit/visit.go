@@ -915,26 +915,24 @@ func (u *VisitUC) InsertVisitProduct(ctx context.Context, req model.InsertTrxVis
 	// Process each product item in the request
 	for _, productItem := range productItems {
 
-		// Validate stock availability before processing
-		if productItem.Quantity < int64(mapRequestedProductIDToTrxInstitutionProducts[productItem.ID].Quantity) {
-			err = commonerr.SetNewBadRequest("invalid", "purchase quantity exceeds stock")
-			return
-		}
-
 		// Extract product details from the request mapping
 		quantity := mapRequestedProductIDToTrxInstitutionProducts[productItem.ID].Quantity
 		discountRate := mapRequestedProductIDToTrxInstitutionProducts[productItem.ID].DiscountRate
 		discountPrice := mapRequestedProductIDToTrxInstitutionProducts[productItem.ID].DiscountPrice
 
-		// Calculate total price with discount logic
-		sumPrice := productItem.Price * float64(quantity)
-		if discountPrice > 0 {
-			// Apply fixed discount amount if specified
-			sumPrice = sumPrice - discountPrice
-		} else if discountRate > 0 {
-			// Apply percentage discount if specified
-			sumPrice = sumPrice * (1 - discountRate)
+		// Validate discount bounds before any processing
+		if err = validateDiscountBounds(productItem.Price, quantity, discountRate, discountPrice); err != nil {
+			return
 		}
+
+		// Validate stock availability before processing
+		if productItem.Quantity < int64(quantity) {
+			err = commonerr.SetNewBadRequest("invalid", "purchase quantity exceeds stock")
+			return
+		}
+
+		// Calculate total price with discount using decimal precision
+		sumPrice := calculateTotalPriceWithDiscount(productItem.Price, quantity, discountRate, discountPrice)
 
 		// Validate adjusted price doesn't exceed calculated total
 		requestedAdjustedPrice := mapRequestedProductIDToTrxInstitutionProducts[productItem.ID].AdjustedPrice
@@ -1309,6 +1307,7 @@ func (u *VisitUC) ListVisitProducts(ctx context.Context, params model.GetVisitPr
 
 func (u *VisitUC) ArchivePatientVisit(ctx context.Context, req model.ArchivePatientVisitRequest) (err error) {
 
+	// Get user details for institution scoping
 	userDetail, err := u.ValidatePatientVisitExist(ctx, ValidatePatientVisitExistRequest{
 		IDTrxPatientVisit: req.ID,
 	})
@@ -1316,17 +1315,28 @@ func (u *VisitUC) ArchivePatientVisit(ctx context.Context, req model.ArchivePati
 		err = errors.Wrap(err, WrapMsgUpdateVisitTouchpoint)
 		return
 	}
-	if err = u.rejectIfCompensationLocked(ctx, userDetail.InstitutionID, req.ID); err != nil {
-		return
-	}
 
-	// Begin transaction to ensure atomic archive + stock return
+	// Begin transaction FIRST to ensure atomic archive + stock return
+	// and prevent TOCTOU race conditions with concurrent archive requests
 	session, err := u.Transaction.Begin(ctx)
 	if err != nil {
 		return errors.Wrap(err, WrapMsgUpdateVisitTouchpoint)
 	}
 	defer u.Transaction.Finish(session, &err)
 	ctx = xorm.SetDBSession(ctx, session)
+
+	// Lock the visit row inside transaction to prevent double-archive/double-restock.
+	// LockVisitRow uses SELECT FOR UPDATE scoped to id, id_mst_institution, and delete_time IS NULL.
+	// Returns error if visit is missing or already soft-deleted, preventing double-restock.
+	if err = u.PatientDB.LockVisitRow(ctx, userDetail.InstitutionID, req.ID); err != nil {
+		return commonerr.Set404()
+	}
+
+	// Check compensation lock INSIDE the transaction after acquiring row lock
+	// to prevent TOCTOU where compensation gets locked between check and archive
+	if err = u.rejectIfCompensationLocked(ctx, userDetail.InstitutionID, req.ID); err != nil {
+		return
+	}
 
 	// Fetch all visit products to return stock for items
 	products, err := u.PatientDB.GetTrxVisitProduct(ctx, model.GetVisitProductRequest{

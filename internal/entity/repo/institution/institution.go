@@ -12,7 +12,6 @@ type InstitutionDB interface {
 
 	InsertInstitutionProduct(ctx context.Context, product *model.TrxInstitutionProduct) (err error)
 	FindTrxInstitutionProductByParams(ctx context.Context, request model.FindTrxInstitutionProductParams) (products []model.TrxInstitutionProduct, err error)
-	UpdateTrxInstitutionProduct(ctx context.Context, request *model.UpdateInstitutionProductRequest) (resp model.TrxInstitutionProduct, err error)
 	UpdateTrxInstitutionProductScoped(ctx context.Context, request *model.UpdateInstitutionProductRequest, institutionID int64) (resp model.TrxInstitutionProduct, err error)
 	InsertInstitutionProductStock(ctx context.Context, product *model.DtlInstitutionProductStock) (err error)
 	FindTrxInstitutionProductStockByParams(ctx context.Context, request model.DtlInstitutionProductStock) (stock []model.DtlInstitutionProductStock, err error)
