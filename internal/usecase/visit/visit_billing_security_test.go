@@ -1,8 +1,113 @@
 package visit
 
 import (
+	"context"
+	"errors"
 	"testing"
+
+	"github.com/faisalhardin/medilink/internal/entity/model"
+	institutionrepo "github.com/faisalhardin/medilink/internal/entity/repo/institution"
+	patientrepo "github.com/faisalhardin/medilink/internal/entity/repo/patient"
+	"github.com/faisalhardin/medilink/internal/library/common/commonerr"
 )
+
+func TestValidateDiscountBounds_ValidDiscounts(t *testing.T) {
+	tests := []struct {
+		name          string
+		unitPrice     float64
+		qty           int
+		discountRate  float64
+		discountPrice float64
+	}{
+		{"no discount", 100.0, 2, 0, 0},
+		{"valid discount rate 10%", 100.0, 2, 0.1, 0},
+		{"valid discount rate 50%", 100.0, 2, 0.5, 0},
+		{"valid discount rate 100%", 100.0, 2, 1.0, 0},
+		{"valid discount price", 100.0, 2, 0, 50},
+		{"discount price equals line total", 100.0, 2, 0, 200},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			err := validateDiscountBounds(tc.unitPrice, tc.qty, tc.discountRate, tc.discountPrice)
+			if err != nil {
+				t.Fatalf("expected no error, got %v", err)
+			}
+		})
+	}
+}
+
+func TestValidateDiscountBounds_NegativeDiscountRate(t *testing.T) {
+	err := validateDiscountBounds(100.0, 2, -0.1, 0)
+	if err == nil {
+		t.Fatal("expected error for negative discount_rate")
+	}
+	var em *commonerr.ErrorMessage
+	if !errors.As(err, &em) || em.Code != 400 {
+		t.Fatalf("expected 400 bad request, got %v", err)
+	}
+}
+
+func TestValidateDiscountBounds_DiscountRateExceedsOne(t *testing.T) {
+	err := validateDiscountBounds(100.0, 2, 1.1, 0)
+	if err == nil {
+		t.Fatal("expected error for discount_rate > 1")
+	}
+	var em *commonerr.ErrorMessage
+	if !errors.As(err, &em) || em.Code != 400 {
+		t.Fatalf("expected 400 bad request, got %v", err)
+	}
+}
+
+func TestValidateDiscountBounds_NegativeDiscountPrice(t *testing.T) {
+	err := validateDiscountBounds(100.0, 2, 0, -10)
+	if err == nil {
+		t.Fatal("expected error for negative discount_price")
+	}
+	var em *commonerr.ErrorMessage
+	if !errors.As(err, &em) || em.Code != 400 {
+		t.Fatalf("expected 400 bad request, got %v", err)
+	}
+}
+
+func TestValidateDiscountBounds_DiscountPriceExceedsLineTotal(t *testing.T) {
+	// Line total = 100 * 2 = 200, discount_price = 201 should fail
+	err := validateDiscountBounds(100.0, 2, 0, 201)
+	if err == nil {
+		t.Fatal("expected error for discount_price > line total")
+	}
+	var em *commonerr.ErrorMessage
+	if !errors.As(err, &em) || em.Code != 400 {
+		t.Fatalf("expected 400 bad request, got %v", err)
+	}
+}
+
+func TestValidateDiscountBounds_EdgeCases(t *testing.T) {
+	tests := []struct {
+		name          string
+		unitPrice     float64
+		qty           int
+		discountRate  float64
+		discountPrice float64
+		wantErr       bool
+	}{
+		{"zero quantity with discount price", 100.0, 0, 0, 0, false},
+		{"discount price equals zero line total", 100.0, 0, 0, 0, false},
+		{"discount price exceeds zero line total", 100.0, 0, 0, 1, true},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			err := validateDiscountBounds(tc.unitPrice, tc.qty, tc.discountRate, tc.discountPrice)
+			if tc.wantErr && err == nil {
+				t.Fatal("expected error")
+			}
+			if !tc.wantErr && err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+		})
+	}
+}
 
 func TestToNullableFloat64_Zero(t *testing.T) {
 	result := toNullableFloat64(0)
@@ -88,4 +193,128 @@ func TestNullableFloat64_AdjustedPriceHandling(t *testing.T) {
 
 func ptr(f float64) *float64 {
 	return &f
+}
+
+// voidOrderTestInstitution tracks restock calls
+type voidOrderTestInstitution struct {
+	institutionrepo.InstitutionDB
+	restockedProducts map[int64]int64
+}
+
+func (v *voidOrderTestInstitution) AtomicRestockProduct(_ context.Context, productID int64, delta int64) error {
+	if v.restockedProducts == nil {
+		v.restockedProducts = make(map[int64]int64)
+	}
+	v.restockedProducts[productID] = delta
+	return nil
+}
+
+// voidOrderTestPatientDB tracks delete calls
+type voidOrderTestPatientDB struct {
+	patientrepo.PatientDB
+	deletedProducts []int64
+}
+
+func (v *voidOrderTestPatientDB) DeleteTrxVisitProduct(_ context.Context, product *model.TrxVisitProduct) error {
+	v.deletedProducts = append(v.deletedProducts, product.ID)
+	return nil
+}
+
+func TestVoidOrder_PhysicalItemRestocksOnRemoval(t *testing.T) {
+	instRepo := &voidOrderTestInstitution{}
+	patientDB := &voidOrderTestPatientDB{}
+
+	uc := &VisitUC{
+		InstitutionRepo: instRepo,
+		PatientDB:       patientDB,
+	}
+
+	// A physical item (is_item = true) with quantity 5
+	physicalProduct := model.TrxVisitProduct{
+		ID:                      1,
+		IDTrxInstitutionProduct: 100,
+		Quantity:                5,
+	}
+
+	err := uc.voidOrder(context.Background(), physicalProduct, true /* isItem */)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	// Should have restocked the product
+	if len(instRepo.restockedProducts) != 1 {
+		t.Fatalf("expected 1 restocked product, got %d", len(instRepo.restockedProducts))
+	}
+	if instRepo.restockedProducts[100] != 5 {
+		t.Fatalf("expected restock quantity 5, got %d", instRepo.restockedProducts[100])
+	}
+
+	// Should have deleted the product
+	if len(patientDB.deletedProducts) != 1 {
+		t.Fatalf("expected 1 deleted product, got %d", len(patientDB.deletedProducts))
+	}
+}
+
+func TestVoidOrder_TreatmentDoesNotRestockOnRemoval(t *testing.T) {
+	instRepo := &voidOrderTestInstitution{}
+	patientDB := &voidOrderTestPatientDB{}
+
+	uc := &VisitUC{
+		InstitutionRepo: instRepo,
+		PatientDB:       patientDB,
+	}
+
+	// A treatment (is_item = false) with quantity 2
+	treatmentProduct := model.TrxVisitProduct{
+		ID:                      2,
+		IDTrxInstitutionProduct: 200,
+		Quantity:                2,
+	}
+
+	err := uc.voidOrder(context.Background(), treatmentProduct, false /* isItem */)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	// Should NOT have restocked the product (treatments don't consume stock)
+	if len(instRepo.restockedProducts) != 0 {
+		t.Fatalf("expected no restocked products for treatment, got %d", len(instRepo.restockedProducts))
+	}
+
+	// Should have deleted the product
+	if len(patientDB.deletedProducts) != 1 {
+		t.Fatalf("expected 1 deleted product, got %d", len(patientDB.deletedProducts))
+	}
+}
+
+func TestVoidOrder_ZeroQuantityDoesNotRestock(t *testing.T) {
+	instRepo := &voidOrderTestInstitution{}
+	patientDB := &voidOrderTestPatientDB{}
+
+	uc := &VisitUC{
+		InstitutionRepo: instRepo,
+		PatientDB:       patientDB,
+	}
+
+	// A physical item with zero quantity
+	zeroQtyProduct := model.TrxVisitProduct{
+		ID:                      3,
+		IDTrxInstitutionProduct: 300,
+		Quantity:                0,
+	}
+
+	err := uc.voidOrder(context.Background(), zeroQtyProduct, true /* isItem */)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	// Should NOT have restocked (nothing to return)
+	if len(instRepo.restockedProducts) != 0 {
+		t.Fatalf("expected no restocked products for zero quantity, got %d", len(instRepo.restockedProducts))
+	}
+
+	// Should have deleted the product
+	if len(patientDB.deletedProducts) != 1 {
+		t.Fatalf("expected 1 deleted product, got %d", len(patientDB.deletedProducts))
+	}
 }

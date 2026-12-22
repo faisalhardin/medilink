@@ -36,8 +36,28 @@ func toNullableFloat64(v float64) *float64 {
 	return &v
 }
 
+// validateDiscountBounds checks that discount values are within valid ranges.
+// Returns an error if any discount would result in a negative line total.
+func validateDiscountBounds(unitPrice float64, qty int, discountRate, discountPrice float64) error {
+	if discountRate < 0 {
+		return commonerr.SetNewBadRequest("invalid discount", "discount_rate cannot be negative")
+	}
+	if discountRate > 1 {
+		return commonerr.SetNewBadRequest("invalid discount", "discount_rate cannot exceed 1 (100%)")
+	}
+	if discountPrice < 0 {
+		return commonerr.SetNewBadRequest("invalid discount", "discount_price cannot be negative")
+	}
+	lineTotal := unitPrice * float64(qty)
+	if discountPrice > lineTotal {
+		return commonerr.SetNewBadRequest("invalid discount", "discount_price cannot exceed line total")
+	}
+	return nil
+}
+
 // calculateTotalPriceWithDiscount computes total_price applying discounts consistently.
 // Priority: discount_price (absolute) > discount_rate (percentage).
+// Caller must validate discount bounds before calling this function.
 func calculateTotalPriceWithDiscount(unitPrice float64, qty int, discountRate, discountPrice float64) float64 {
 	decimalUnitPrice := decimal.NewFromFloat(unitPrice)
 	decimalQty := decimal.NewFromInt(int64(qty))
@@ -993,14 +1013,7 @@ func (u *VisitUC) UpsertVisitProduct(ctx context.Context, req model.UpsertTrxVis
 	defer u.Transaction.Finish(session, &err)
 	ctx = xorm.SetDBSession(ctx, session)
 
-	// START: fetch institution product
-	mappedProductInstitution, err := u.getMappedInstitutionProducts(ctx, userDetail.InstitutionID, req.Products)
-	if err != nil {
-		return
-	}
-	// END:fetch institution product
-
-	// START: fetch existing product
+	// START: fetch existing product (must come first to get IDs for institution product lookup)
 	mappedProductVisit, err := u.getMappedOrderedProduct(ctx, model.TrxVisitProduct{
 		ID:               req.IDTrxPatientVisit,
 		IDMstInstitution: userDetail.InstitutionID,
@@ -1009,6 +1022,19 @@ func (u *VisitUC) UpsertVisitProduct(ctx context.Context, req model.UpsertTrxVis
 		return
 	}
 	// END: fetch existing product
+
+	// Extract existing visit product IDs for institution product lookup
+	existingProductIDs := make([]int64, 0, len(mappedProductVisit))
+	for _, existingProduct := range mappedProductVisit {
+		existingProductIDs = append(existingProductIDs, existingProduct.IDTrxInstitutionProduct)
+	}
+
+	// START: fetch institution product (includes both requested and existing IDs for proper IsItem lookup on removed items)
+	mappedProductInstitution, err := u.getMappedInstitutionProducts(ctx, userDetail.InstitutionID, req.Products, existingProductIDs)
+	if err != nil {
+		return
+	}
+	// END: fetch institution product
 
 	// create mapping product id to requested product id
 	// compare
@@ -1104,6 +1130,11 @@ func (u *VisitUC) orderProduct(ctx context.Context,
 	productStock model.GetInstitutionProductResponse,
 	productRequest model.PurchasedProduct) (err error) {
 
+	// Validate discount bounds before any stock changes
+	if err = validateDiscountBounds(productStock.Price, productRequest.Quantity, productRequest.DiscountRate, productRequest.DiscountPrice); err != nil {
+		return err
+	}
+
 	// quantityDifference: positive means returning stock, negative means consuming stock
 	// existing = 2, requested = 5 => diff = -3 (consuming 3 more)
 	// existing = 5, requested = 2 => diff = +3 (returning 3)
@@ -1143,6 +1174,7 @@ func (u *VisitUC) getMappedInstitutionProducts(
 	ctx context.Context,
 	institutionID int64,
 	requestedProducts []model.PurchasedProduct,
+	existingVisitProductIDs []int64,
 ) (map[int64]model.GetInstitutionProductResponse, error) {
 
 	requestedTrxInstitutionProducts := model.FindTrxInstitutionProductParams{
@@ -1150,11 +1182,25 @@ func (u *VisitUC) getMappedInstitutionProducts(
 	}
 	// Create a map to quickly access requested product details by product ID
 	mapRequestedProductIDToTrxInstitutionProducts := map[int64]model.PurchasedProduct{}
+	// Use a set to deduplicate IDs
+	idSet := make(map[int64]struct{})
+
 	for _, requestProduct := range requestedProducts {
 		// Collect all requested product IDs for batch fetching
-		requestedTrxInstitutionProducts.IDs = append(requestedTrxInstitutionProducts.IDs, requestProduct.IDTrxInstitutionProduct)
+		if _, exists := idSet[requestProduct.IDTrxInstitutionProduct]; !exists {
+			requestedTrxInstitutionProducts.IDs = append(requestedTrxInstitutionProducts.IDs, requestProduct.IDTrxInstitutionProduct)
+			idSet[requestProduct.IDTrxInstitutionProduct] = struct{}{}
+		}
 		// Map product ID to its request details for later reference
 		mapRequestedProductIDToTrxInstitutionProducts[requestProduct.IDTrxInstitutionProduct] = requestProduct
+	}
+
+	// Also include existing visit product IDs to ensure we can look up IsItem for removed items
+	for _, existingID := range existingVisitProductIDs {
+		if _, exists := idSet[existingID]; !exists {
+			requestedTrxInstitutionProducts.IDs = append(requestedTrxInstitutionProducts.IDs, existingID)
+			idSet[existingID] = struct{}{}
+		}
 	}
 
 	productItems, err := u.InstitutionRepo.FindTrxInstitutionProductJoinStockByParams(
@@ -1164,12 +1210,18 @@ func (u *VisitUC) getMappedInstitutionProducts(
 		return nil, errors.Wrap(err, WrapMsgInsertVisitProduct)
 	}
 
-	// Validate that all requested products exist
-	if len(productItems) == 0 {
+	// Validate that all requested products exist (only check the requested ones, not existing ones)
+	if len(requestedProducts) > 0 && len(productItems) == 0 {
 		return nil, commonerr.SetNewBadRequest("invalid", "item not found")
 	}
-	// Ensure all requested products were found (no missing products)
-	if len(productItems) != len(requestedProducts) {
+	// Ensure all requested products were found (existing products may have been soft-deleted)
+	requestedCount := 0
+	for _, item := range productItems {
+		if _, isRequested := mapRequestedProductIDToTrxInstitutionProducts[item.ID]; isRequested {
+			requestedCount++
+		}
+	}
+	if requestedCount != len(requestedProducts) {
 		return nil, commonerr.SetNewBadRequest("item not found", "at least one item is not found")
 	}
 
