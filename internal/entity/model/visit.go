@@ -53,6 +53,10 @@ type DtlPatientVisit struct {
 type DtlPatientVisitWithShortID struct {
 	DtlPatientVisit        `xorm:"extends"`
 	ShortIDMstJourneyPoint string `xorm:"'short_id'" json:"journey_point_id"`
+	// Read-only room name, sourced from the room join in GetDtlPatientVisit.
+	// Null when no room row matches the note's service point id in the
+	// caller's clinic. No insert or update path writes it.
+	ServicePointName null.String `xorm:"'service_point_name'" json:"service_point_name"`
 }
 
 type GetDtlPatientVisitParams struct {

@@ -450,6 +450,11 @@ func (c *Conn) UpdateDtlPatientVisit(ctx context.Context, request *model.DtlPati
 	return
 }
 
+// GetDtlPatientVisit lists the notes of a visit for one clinic. The room-name
+// join matches a room by id and by clinic, so a note pointing at another
+// clinic's room resolves to a null name instead of leaking it. It deliberately
+// carries no delete_time condition: an archived room still resolves to its real
+// name for a caller who can already open the visit.
 func (c *Conn) GetDtlPatientVisit(ctx context.Context, params model.GetDtlPatientVisitParams) (dtlPatientVisit []model.DtlPatientVisitWithShortID, err error) {
 	dtlPatientVisit = []model.DtlPatientVisitWithShortID{}
 
@@ -475,7 +480,8 @@ func (c *Conn) GetDtlPatientVisit(ctx context.Context, params model.GetDtlPatien
 
 	err = session.Alias("mdpv").
 		Join(database.SQLLeft, "mdl_mst_journey_point mmjp", "mmjp.id = mdpv.id_mst_journey_point").
-		Select("mdpv.*, mmjp.short_id").
+		Join(database.SQLLeft, database.MstServicePointTable+" mmsp", "mmsp.id = mdpv.id_mst_service_point and mmsp.id_mst_institution = ?", params.IDMstInstitution).
+		Select("mdpv.*, mmjp.short_id, mmsp.name AS service_point_name").
 		Find(&dtlPatientVisit)
 	if err != nil {
 		err = errors.Wrap(err, WrapMsgGetDtlPatientVisit)
