@@ -450,6 +450,12 @@ func (c *Conn) UpdateDtlPatientVisit(ctx context.Context, request *model.DtlPati
 	return
 }
 
+// dtlServicePointJoinCond labels a note with the room stored on that note, and
+// only when the room belongs to the caller's clinic. It carries no delete_time
+// condition on purpose, so an archived room still gives its name to the notes
+// taken in it.
+const dtlServicePointJoinCond = "sp.id = mdpv.id_mst_service_point AND sp.id_mst_institution = ?"
+
 func (c *Conn) GetDtlPatientVisit(ctx context.Context, params model.GetDtlPatientVisitParams) (dtlPatientVisit []model.DtlPatientVisitWithShortID, err error) {
 	dtlPatientVisit = []model.DtlPatientVisitWithShortID{}
 
@@ -475,7 +481,8 @@ func (c *Conn) GetDtlPatientVisit(ctx context.Context, params model.GetDtlPatien
 
 	err = session.Alias("mdpv").
 		Join(database.SQLLeft, "mdl_mst_journey_point mmjp", "mmjp.id = mdpv.id_mst_journey_point").
-		Select("mdpv.*, mmjp.short_id").
+		Join(database.SQLLeft, database.MstServicePointTable+" sp", dtlServicePointJoinCond, params.IDMstInstitution).
+		Select("mdpv.*, mmjp.short_id, sp.name AS service_point_name").
 		Find(&dtlPatientVisit)
 	if err != nil {
 		err = errors.Wrap(err, WrapMsgGetDtlPatientVisit)
