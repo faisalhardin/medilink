@@ -52,7 +52,8 @@ type DtlPatientVisit struct {
 
 type DtlPatientVisitWithShortID struct {
 	DtlPatientVisit        `xorm:"extends"`
-	ShortIDMstJourneyPoint string `xorm:"'short_id'" json:"journey_point_id"`
+	ShortIDMstJourneyPoint string      `xorm:"'short_id'" json:"journey_point_id"`
+	ServicePointName       null.String `xorm:"'service_point_name'" json:"service_point_name"`
 }
 
 type GetDtlPatientVisitParams struct {
