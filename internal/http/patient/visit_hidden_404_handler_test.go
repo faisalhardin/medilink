@@ -162,6 +162,18 @@ func (w wireInstitution) UpdateDtlInstitutionProductStock(_ context.Context, sto
 	return nil
 }
 
+func (w wireInstitution) AtomicRestockProduct(_ context.Context, productID int64, delta int64) error {
+	w.db.stock += delta
+	return nil
+}
+
+func (w wireInstitution) AtomicReduceProductStock(_ context.Context, productID int64, quantity int64, isItem bool) error {
+	if isItem {
+		w.db.stock -= quantity
+	}
+	return nil
+}
+
 type wireJourney struct {
 	journeyrepo.JourneyDB
 	miss  map[string]struct{}

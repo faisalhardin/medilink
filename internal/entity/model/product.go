@@ -42,22 +42,22 @@ type FindTrxInstitutionProductParams struct {
 }
 
 type TrxVisitProduct struct {
-	ID                      int64      `xorm:"'id' pk autoincr" json:"id"`
-	IDTrxInstitutionProduct int64      `xorm:"'id_trx_institution_product'" json:"id_trx_institution_product"`
-	IDMstInstitution        int64      `xorm:"'id_mst_institution'" json:"-"`
-	IDTrxPatientVisit       int64      `xorm:"'id_trx_patient_visit'" json:"id_trx_patient_visit"`
-	IDDtlPatientVisit       int64      `xorm:"'id_dtl_patient_visit'" json:"id_dtl_patient_visit"`
-	Name                    string     `xorm:"name" json:"name"`
-	Quantity                int        `xorm:"'quantity'" json:"quantity"`
-	UnitType                string     `xorm:"'unit_type'" json:"unit_type"`
-	Price                   float64    `xorm:"'price'" json:"price"`
-	DiscountRate            float64    `xorm:"'discount_rate'" json:"discount_rate"`
-	DiscountPrice           float64    `xorm:"'discount_price'" json:"discount_price"`
-	TotalPrice              float64    `xorm:"'total_price'" json:"total_price"`
-	AdjustedPrice           float64    `xorm:"adjusted_price" json:"adjusted_price"`
-	CreateTime              time.Time  `json:"-" xorm:"'create_time' created"`
-	UpdateTime              time.Time  `json:"-" xorm:"'update_time' updated"`
-	DeleteTime              *time.Time `json:"-" xorm:"'delete_time' deleted"`
+	ID                      int64           `xorm:"'id' pk autoincr" json:"id"`
+	IDTrxInstitutionProduct int64           `xorm:"'id_trx_institution_product'" json:"id_trx_institution_product"`
+	IDMstInstitution        int64           `xorm:"'id_mst_institution'" json:"-"`
+	IDTrxPatientVisit       int64           `xorm:"'id_trx_patient_visit'" json:"id_trx_patient_visit"`
+	IDDtlPatientVisit       int64           `xorm:"'id_dtl_patient_visit'" json:"id_dtl_patient_visit"`
+	Name                    string          `xorm:"name" json:"name"`
+	Quantity                int             `xorm:"'quantity'" json:"quantity"`
+	UnitType                string          `xorm:"'unit_type'" json:"unit_type"`
+	Price                   float64         `xorm:"'price'" json:"price"`
+	DiscountRate            float64         `xorm:"'discount_rate'" json:"discount_rate"`
+	DiscountPrice           float64         `xorm:"'discount_price'" json:"discount_price"`
+	TotalPrice              float64         `xorm:"'total_price'" json:"total_price"`
+	AdjustedPrice           *float64        `xorm:"'adjusted_price' null" json:"adjusted_price"`
+	CreateTime              time.Time       `json:"-" xorm:"'create_time' created"`
+	UpdateTime              time.Time       `json:"-" xorm:"'update_time' updated"`
+	DeleteTime              *time.Time      `json:"-" xorm:"'delete_time' deleted"`
 }
 
 type DtlInstitutionProductStock struct {

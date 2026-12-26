@@ -26,6 +26,52 @@ import (
 	"golang.org/x/sync/errgroup"
 )
 
+// toNullableFloat64 converts a float64 to *float64, treating 0 as nil
+// to preserve proper commission calculation semantics where adjusted_price = NULL
+// means "use total_price" via COALESCE(adjusted_price, total_price).
+func toNullableFloat64(v float64) *float64 {
+	if v == 0 {
+		return nil
+	}
+	return &v
+}
+
+// validateDiscountBounds checks that discount values are within valid ranges.
+// Returns an error if any discount would result in a negative line total.
+func validateDiscountBounds(unitPrice float64, qty int, discountRate, discountPrice float64) error {
+	if discountRate < 0 {
+		return commonerr.SetNewBadRequest("invalid discount", "discount_rate cannot be negative")
+	}
+	if discountRate > 1 {
+		return commonerr.SetNewBadRequest("invalid discount", "discount_rate cannot exceed 1 (100%)")
+	}
+	if discountPrice < 0 {
+		return commonerr.SetNewBadRequest("invalid discount", "discount_price cannot be negative")
+	}
+	lineTotal := unitPrice * float64(qty)
+	if discountPrice > lineTotal {
+		return commonerr.SetNewBadRequest("invalid discount", "discount_price cannot exceed line total")
+	}
+	return nil
+}
+
+// calculateTotalPriceWithDiscount computes total_price applying discounts consistently.
+// Priority: discount_price (absolute) > discount_rate (percentage).
+// Caller must validate discount bounds before calling this function.
+func calculateTotalPriceWithDiscount(unitPrice float64, qty int, discountRate, discountPrice float64) float64 {
+	decimalUnitPrice := decimal.NewFromFloat(unitPrice)
+	decimalQty := decimal.NewFromInt(int64(qty))
+	sumPrice := decimalQty.Mul(decimalUnitPrice)
+
+	if discountPrice > 0 {
+		sumPrice = sumPrice.Sub(decimal.NewFromFloat(discountPrice))
+	} else if discountRate > 0 {
+		sumPrice = sumPrice.Mul(decimal.NewFromFloat(1 - discountRate))
+	}
+
+	return sumPrice.InexactFloat64()
+}
+
 const (
 	WrapErrMsgPrefix             = "VisitUC."
 	WrapMsgInsertNewVisit        = WrapErrMsgPrefix + "InsertNewVisit"
@@ -858,39 +904,45 @@ func (u *VisitUC) InsertVisitProduct(ctx context.Context, req model.InsertTrxVis
 	// === TRANSACTION PROCESSING SECTION ===
 	// Begin database transaction to ensure data consistency
 	// All operations will be rolled back if any step fails
-	session, _ := u.Transaction.Begin(ctx)
+	session, err := u.Transaction.Begin(ctx)
+	if err != nil {
+		err = errors.Wrap(err, WrapMsgInsertVisitProduct)
+		return
+	}
 	defer u.Transaction.Finish(session, &err)
+	ctx = xorm.SetDBSession(ctx, session)
 
 	// Process each product item in the request
 	for _, productItem := range productItems {
-
-		// Validate stock availability before processing
-		if productItem.Quantity < int64(mapRequestedProductIDToTrxInstitutionProducts[productItem.ID].Quantity) {
-			err = commonerr.SetNewBadRequest("invalid", "purchase quantity exceeds stock")
-			return
-		}
 
 		// Extract product details from the request mapping
 		quantity := mapRequestedProductIDToTrxInstitutionProducts[productItem.ID].Quantity
 		discountRate := mapRequestedProductIDToTrxInstitutionProducts[productItem.ID].DiscountRate
 		discountPrice := mapRequestedProductIDToTrxInstitutionProducts[productItem.ID].DiscountPrice
 
-		// Calculate total price with discount logic
-		sumPrice := productItem.Price * float64(quantity)
-		if discountPrice > 0 {
-			// Apply fixed discount amount if specified
-			sumPrice = sumPrice - discountPrice
-		} else if discountRate > 0 {
-			// Apply percentage discount if specified
-			sumPrice = sumPrice * (1 - discountRate)
+		// Validate discount bounds before any processing
+		if err = validateDiscountBounds(productItem.Price, quantity, discountRate, discountPrice); err != nil {
+			return
 		}
 
+		// Validate stock availability before processing
+		if productItem.Quantity < int64(quantity) {
+			err = commonerr.SetNewBadRequest("invalid", "purchase quantity exceeds stock")
+			return
+		}
+
+		// Calculate total price with discount using decimal precision
+		sumPrice := calculateTotalPriceWithDiscount(productItem.Price, quantity, discountRate, discountPrice)
+
 		// Validate adjusted price doesn't exceed calculated total
-		adjustedPrice := mapRequestedProductIDToTrxInstitutionProducts[productItem.ID].AdjustedPrice
-		if adjustedPrice > sumPrice {
+		requestedAdjustedPrice := mapRequestedProductIDToTrxInstitutionProducts[productItem.ID].AdjustedPrice
+		if requestedAdjustedPrice > sumPrice {
 			err = commonerr.SetNewBadRequest("invalid price", fmt.Sprintf("adjusted price must not exceed total price %v", sumPrice))
 			return
 		}
+
+		// Convert adjusted_price to nullable: 0 means NULL (use total_price for commission)
+		adjustedPriceNull := toNullableFloat64(requestedAdjustedPrice)
 
 		// Insert the visit product record into the database
 		err = u.PatientDB.InsertTrxVisitProduct(ctx, &model.TrxVisitProduct{
@@ -904,21 +956,20 @@ func (u *VisitUC) InsertVisitProduct(ctx context.Context, req model.InsertTrxVis
 			DiscountRate:            discountRate,
 			DiscountPrice:           discountPrice,
 			TotalPrice:              sumPrice,
-			AdjustedPrice:           adjustedPrice,
+			AdjustedPrice:           adjustedPriceNull,
 		})
 		if err != nil {
 			err = errors.Wrap(err, WrapMsgInsertVisitProduct)
 			return
 		}
 
-		// Reduce the product stock by the purchased quantity
-		err = u.ReduceProductStock(ctx, ProductStockReducerRequest{
-			ProductID: productItem.ID,
-			Quantity:  int64(quantity),
-		})
-		if err != nil {
-			err = errors.Wrap(err, WrapMsgInsertVisitProduct)
-			return
+		// Reduce the product stock atomically for items only (not treatments)
+		if productItem.IsItem {
+			err = u.InstitutionRepo.AtomicReduceProductStock(ctx, productItem.ID, int64(quantity), productItem.IsItem)
+			if err != nil {
+				err = errors.Wrap(err, WrapMsgInsertVisitProduct)
+				return
+			}
 		}
 
 	}
@@ -952,14 +1003,15 @@ func (u *VisitUC) UpsertVisitProduct(ctx context.Context, req model.UpsertTrxVis
 		return
 	}
 
-	// START: fetch institution product
-	mappedProductInstitution, err := u.getMappedInstitutionProducts(ctx, userDetail.InstitutionID, req.Products)
+	// Begin transaction to ensure atomic stock and product updates
+	session, err := u.Transaction.Begin(ctx)
 	if err != nil {
 		return
 	}
-	// END:fetch institution product
+	defer u.Transaction.Finish(session, &err)
+	ctx = xorm.SetDBSession(ctx, session)
 
-	// START: fetch existing product
+	// START: fetch existing product (must come first to get IDs for institution product lookup)
 	mappedProductVisit, err := u.getMappedOrderedProduct(ctx, model.TrxVisitProduct{
 		ID:               req.IDTrxPatientVisit,
 		IDMstInstitution: userDetail.InstitutionID,
@@ -968,6 +1020,19 @@ func (u *VisitUC) UpsertVisitProduct(ctx context.Context, req model.UpsertTrxVis
 		return
 	}
 	// END: fetch existing product
+
+	// Extract existing visit product IDs for institution product lookup
+	existingProductIDs := make([]int64, 0, len(mappedProductVisit))
+	for _, existingProduct := range mappedProductVisit {
+		existingProductIDs = append(existingProductIDs, existingProduct.IDTrxInstitutionProduct)
+	}
+
+	// START: fetch institution product (includes both requested and existing IDs for proper IsItem lookup on removed items)
+	mappedProductInstitution, err := u.getMappedInstitutionProducts(ctx, userDetail.InstitutionID, req.Products, existingProductIDs)
+	if err != nil {
+		return
+	}
+	// END: fetch institution product
 
 	// create mapping product id to requested product id
 	// compare
@@ -989,7 +1054,7 @@ func (u *VisitUC) UpsertVisitProduct(ctx context.Context, req model.UpsertTrxVis
 				DiscountRate:            requestedProduct.DiscountRate,
 				DiscountPrice:           requestedProduct.DiscountPrice,
 				TotalPrice:              float64(requestedProduct.TotalPrice),
-				AdjustedPrice:           requestedProduct.AdjustedPrice,
+				AdjustedPrice:           toNullableFloat64(requestedProduct.AdjustedPrice),
 			},
 				productStock,
 				requestedProduct)
@@ -999,9 +1064,17 @@ func (u *VisitUC) UpsertVisitProduct(ctx context.Context, req model.UpsertTrxVis
 			continue
 		}
 
-		// if requested quantity != existing quantity => reduce/increas from stock and add/substract to visit product
-		if requestedProduct.Quantity != orderedProduct.Quantity {
+		// Check if quantity changed OR pricing/discount fields changed
+		quantityChanged := requestedProduct.Quantity != orderedProduct.Quantity
+		existingAdjustedPrice := float64(0)
+		if orderedProduct.AdjustedPrice != nil {
+			existingAdjustedPrice = *orderedProduct.AdjustedPrice
+		}
+		pricingChanged := requestedProduct.DiscountRate != orderedProduct.DiscountRate ||
+			requestedProduct.DiscountPrice != orderedProduct.DiscountPrice ||
+			requestedProduct.AdjustedPrice != existingAdjustedPrice
 
+		if quantityChanged || pricingChanged {
 			err = u.orderProduct(
 				ctx,
 				orderedProduct,
@@ -1010,9 +1083,8 @@ func (u *VisitUC) UpsertVisitProduct(ctx context.Context, req model.UpsertTrxVis
 			if err != nil {
 				return
 			}
-
 		}
-		// if requested quantity == existing quantity => do nothing
+		// If nothing changed, leave the product as-is
 
 		// delete product from mapping
 		delete(mappedProductVisit, requestedProduct.IDTrxInstitutionProduct)
@@ -1020,8 +1092,8 @@ func (u *VisitUC) UpsertVisitProduct(ctx context.Context, req model.UpsertTrxVis
 
 	// if exist product from mapping => add product quantity back to stock then delete its visit product record
 	for _, remainingProduct := range mappedProductVisit {
-		// productStock := mappedProductInstitution[remainingProduct.IDTrxInstitutionProduct]
-		err = u.voidOrder(ctx, remainingProduct)
+		productStock := mappedProductInstitution[remainingProduct.IDTrxInstitutionProduct]
+		err = u.voidOrder(ctx, remainingProduct, productStock.IsItem)
 		if err != nil {
 			return
 		}
@@ -1033,13 +1105,14 @@ func (u *VisitUC) UpsertVisitProduct(ctx context.Context, req model.UpsertTrxVis
 
 func (u *VisitUC) voidOrder(ctx context.Context,
 	existingProduct model.TrxVisitProduct,
+	isItem bool,
 ) (err error) {
-	err = u.InstitutionRepo.RestockDtlInstitutionProductStock(ctx, &model.DtlInstitutionProductStock{
-		IDTrxInstitutionProduct: existingProduct.IDTrxInstitutionProduct,
-		Quantity:                int64(existingProduct.Quantity),
-	})
-	if err != nil {
-		return errors.Wrap(err, "usecase.voidOrder")
+	// Only restock physical items (is_item = true), not treatments
+	if isItem && existingProduct.Quantity > 0 {
+		err = u.InstitutionRepo.AtomicRestockProduct(ctx, existingProduct.IDTrxInstitutionProduct, int64(existingProduct.Quantity))
+		if err != nil {
+			return errors.Wrap(err, "usecase.voidOrder")
+		}
 	}
 
 	err = u.PatientDB.DeleteTrxVisitProduct(ctx, &existingProduct)
@@ -1055,33 +1128,38 @@ func (u *VisitUC) orderProduct(ctx context.Context,
 	productStock model.GetInstitutionProductResponse,
 	productRequest model.PurchasedProduct) (err error) {
 
+	// Validate discount bounds before any stock changes
+	if err = validateDiscountBounds(productStock.Price, productRequest.Quantity, productRequest.DiscountRate, productRequest.DiscountPrice); err != nil {
+		return err
+	}
+
+	// quantityDifference: positive means returning stock, negative means consuming stock
+	// existing = 2, requested = 5 => diff = -3 (consuming 3 more)
+	// existing = 5, requested = 2 => diff = +3 (returning 3)
 	quantityDifference := existingProduct.Quantity - productRequest.Quantity
 
-	existingStock := model.DtlInstitutionProductStock{
-		IDTrxInstitutionProduct: productStock.ID,
-		Quantity:                productStock.Quantity + int64(quantityDifference), // if less than zero return error below
-	}
-
-	// if existing quantity > requested quantity => stock replenished
-	// if existing qunatity < reuqested quantity => stock reduced
-	if existingStock.Quantity < 0 && productStock.IsItem {
-		return commonerr.SetNewBadRequest("stock issue", fmt.Sprintf("product %s stock is not enough", productStock.Name))
-	}
-
-	if productStock.IsItem {
-		err = u.InstitutionRepo.UpdateDtlInstitutionProductStock(ctx, &existingStock)
+	// Use atomic stock update for items only
+	if productStock.IsItem && quantityDifference != 0 {
+		// AtomicRestockProduct handles the delta and negative check atomically
+		err = u.InstitutionRepo.AtomicRestockProduct(ctx, productStock.ID, int64(quantityDifference))
 		if err != nil {
 			return errors.Wrap(err, "orderNewProductForVisit")
 		}
 	}
 
 	existingProduct.Quantity = productRequest.Quantity
-	existingProduct.AdjustedPrice = productRequest.AdjustedPrice
+	existingProduct.AdjustedPrice = toNullableFloat64(productRequest.AdjustedPrice)
 	existingProduct.DiscountPrice = productRequest.DiscountPrice
 	existingProduct.DiscountRate = productRequest.DiscountRate
-	decimalPrice := decimal.NewFromFloat(productStock.Price)
 
-	existingProduct.TotalPrice = decimal.NewFromInt(int64(existingProduct.Quantity)).Mul(decimalPrice).InexactFloat64()
+	// Calculate total_price with discounts applied consistently
+	existingProduct.TotalPrice = calculateTotalPriceWithDiscount(
+		productStock.Price,
+		existingProduct.Quantity,
+		existingProduct.DiscountRate,
+		existingProduct.DiscountPrice,
+	)
+
 	err = u.PatientDB.UpsertTrxVisitProduct(ctx, &existingProduct)
 	if err != nil {
 		return errors.Wrap(err, "orderNewProductForVisit")
@@ -1094,6 +1172,7 @@ func (u *VisitUC) getMappedInstitutionProducts(
 	ctx context.Context,
 	institutionID int64,
 	requestedProducts []model.PurchasedProduct,
+	existingVisitProductIDs []int64,
 ) (map[int64]model.GetInstitutionProductResponse, error) {
 
 	requestedTrxInstitutionProducts := model.FindTrxInstitutionProductParams{
@@ -1101,11 +1180,25 @@ func (u *VisitUC) getMappedInstitutionProducts(
 	}
 	// Create a map to quickly access requested product details by product ID
 	mapRequestedProductIDToTrxInstitutionProducts := map[int64]model.PurchasedProduct{}
+	// Use a set to deduplicate IDs
+	idSet := make(map[int64]struct{})
+
 	for _, requestProduct := range requestedProducts {
 		// Collect all requested product IDs for batch fetching
-		requestedTrxInstitutionProducts.IDs = append(requestedTrxInstitutionProducts.IDs, requestProduct.IDTrxInstitutionProduct)
+		if _, exists := idSet[requestProduct.IDTrxInstitutionProduct]; !exists {
+			requestedTrxInstitutionProducts.IDs = append(requestedTrxInstitutionProducts.IDs, requestProduct.IDTrxInstitutionProduct)
+			idSet[requestProduct.IDTrxInstitutionProduct] = struct{}{}
+		}
 		// Map product ID to its request details for later reference
 		mapRequestedProductIDToTrxInstitutionProducts[requestProduct.IDTrxInstitutionProduct] = requestProduct
+	}
+
+	// Also include existing visit product IDs to ensure we can look up IsItem for removed items
+	for _, existingID := range existingVisitProductIDs {
+		if _, exists := idSet[existingID]; !exists {
+			requestedTrxInstitutionProducts.IDs = append(requestedTrxInstitutionProducts.IDs, existingID)
+			idSet[existingID] = struct{}{}
+		}
 	}
 
 	productItems, err := u.InstitutionRepo.FindTrxInstitutionProductJoinStockByParams(
@@ -1115,12 +1208,18 @@ func (u *VisitUC) getMappedInstitutionProducts(
 		return nil, errors.Wrap(err, WrapMsgInsertVisitProduct)
 	}
 
-	// Validate that all requested products exist
-	if len(productItems) == 0 {
+	// Validate that all requested products exist (only check the requested ones, not existing ones)
+	if len(requestedProducts) > 0 && len(productItems) == 0 {
 		return nil, commonerr.SetNewBadRequest("invalid", "item not found")
 	}
-	// Ensure all requested products were found (no missing products)
-	if len(productItems) != len(requestedProducts) {
+	// Ensure all requested products were found (existing products may have been soft-deleted)
+	requestedCount := 0
+	for _, item := range productItems {
+		if _, isRequested := mapRequestedProductIDToTrxInstitutionProducts[item.ID]; isRequested {
+			requestedCount++
+		}
+	}
+	if requestedCount != len(requestedProducts) {
 		return nil, commonerr.SetNewBadRequest("item not found", "at least one item is not found")
 	}
 
@@ -1208,6 +1307,7 @@ func (u *VisitUC) ListVisitProducts(ctx context.Context, params model.GetVisitPr
 
 func (u *VisitUC) ArchivePatientVisit(ctx context.Context, req model.ArchivePatientVisitRequest) (err error) {
 
+	// Get user details for institution scoping
 	userDetail, err := u.ValidatePatientVisitExist(ctx, ValidatePatientVisitExistRequest{
 		IDTrxPatientVisit: req.ID,
 	})
@@ -1215,8 +1315,70 @@ func (u *VisitUC) ArchivePatientVisit(ctx context.Context, req model.ArchivePati
 		err = errors.Wrap(err, WrapMsgUpdateVisitTouchpoint)
 		return
 	}
+
+	// Begin transaction FIRST to ensure atomic archive + stock return
+	// and prevent TOCTOU race conditions with concurrent archive requests
+	session, err := u.Transaction.Begin(ctx)
+	if err != nil {
+		return errors.Wrap(err, WrapMsgUpdateVisitTouchpoint)
+	}
+	defer u.Transaction.Finish(session, &err)
+	ctx = xorm.SetDBSession(ctx, session)
+
+	// Lock the visit row inside transaction to prevent double-archive/double-restock.
+	// LockVisitRow uses SELECT FOR UPDATE scoped to id, id_mst_institution, and delete_time IS NULL.
+	// Returns error if visit is missing or already soft-deleted, preventing double-restock.
+	if err = u.PatientDB.LockVisitRow(ctx, userDetail.InstitutionID, req.ID); err != nil {
+		return commonerr.Set404()
+	}
+
+	// Check compensation lock INSIDE the transaction after acquiring row lock
+	// to prevent TOCTOU where compensation gets locked between check and archive
 	if err = u.rejectIfCompensationLocked(ctx, userDetail.InstitutionID, req.ID); err != nil {
 		return
+	}
+
+	// Fetch all visit products to return stock for items
+	products, err := u.PatientDB.GetTrxVisitProduct(ctx, model.GetVisitProductRequest{
+		VisitID:       req.ID,
+		InstitutionID: userDetail.InstitutionID,
+	})
+	if err != nil {
+		return errors.Wrap(err, WrapMsgUpdateVisitTouchpoint)
+	}
+
+	// Collect product IDs to fetch their is_item flag
+	if len(products) > 0 {
+		productIDs := make([]int64, 0, len(products))
+		for _, p := range products {
+			productIDs = append(productIDs, p.IDTrxInstitutionProduct)
+		}
+
+		// Fetch institution products to know which are items vs treatments
+		institutionProducts, fetchErr := u.InstitutionRepo.FindTrxInstitutionProductByParams(ctx, model.FindTrxInstitutionProductParams{
+			IDs:              productIDs,
+			IDMstInstitution: userDetail.InstitutionID,
+		})
+		if fetchErr != nil {
+			err = errors.Wrap(fetchErr, WrapMsgUpdateVisitTouchpoint)
+			return
+		}
+
+		// Build map of product ID to is_item flag
+		productIsItemMap := make(map[int64]bool, len(institutionProducts))
+		for _, ip := range institutionProducts {
+			productIsItemMap[ip.ID] = ip.IsItem
+		}
+
+		// Return stock for items only (is_item = true), not treatments
+		for _, p := range products {
+			if isItem, ok := productIsItemMap[p.IDTrxInstitutionProduct]; ok && isItem {
+				err = u.InstitutionRepo.AtomicRestockProduct(ctx, p.IDTrxInstitutionProduct, int64(p.Quantity))
+				if err != nil {
+					return errors.Wrap(err, WrapMsgUpdateVisitTouchpoint)
+				}
+			}
+		}
 	}
 
 	err = u.PatientDB.DeletePatientVisit(ctx, &model.TrxPatientVisit{

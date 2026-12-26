@@ -529,10 +529,15 @@ func (c *Conn) UpdateTrxVisitProduct(ctx context.Context, request *model.TrxVisi
 		session = c.DB.MasterDB.Context(ctx)
 	}
 
+	// Explicitly specify columns to ensure nil/zero values are written to the database.
+	// Without .Cols(), XORM skips nil pointers and zero values, leaving old values in Postgres.
+	// .Nullable("adjusted_price") ensures nil pointer writes SQL NULL.
 	_, err = session.
 		Table(model.TrxVisitProductTableName).
 		ID(request.ID).
 		Where("id_mst_institution = ?", request.IDMstInstitution).
+		Cols("quantity", "discount_rate", "discount_price", "total_price", "adjusted_price").
+		Nullable("adjusted_price").
 		Update(request)
 	if err != nil {
 		err = errors.Wrap(err, WrapMsgUpdateTrxVisitProduct)

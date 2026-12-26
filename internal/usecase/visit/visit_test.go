@@ -28,6 +28,7 @@ type lockPatientDB struct {
 	deletedVisit   bool
 	updatedDetail  bool
 	insertedDetail bool
+	lockedVisitRow bool
 }
 
 func (s *lockPatientDB) GetPatientVisitsByID(context.Context, int64) (model.TrxPatientVisit, error) {
@@ -76,7 +77,12 @@ func (s *lockPatientDB) InsertDtlPatientVisit(context.Context, *model.DtlPatient
 }
 
 func (s *lockPatientDB) LockVisitRow(context.Context, int64, int64) error {
+	s.lockedVisitRow = true
 	return nil
+}
+
+func (s *lockPatientDB) GetTrxVisitProduct(context.Context, model.GetVisitProductRequest) ([]model.TrxVisitProduct, error) {
+	return nil, nil
 }
 
 type stopInstitution struct {
@@ -85,6 +91,18 @@ type stopInstitution struct {
 
 func (stopInstitution) FindTrxInstitutionProductJoinStockByParams(context.Context, model.FindTrxInstitutionProductParams) ([]model.GetInstitutionProductResponse, error) {
 	return nil, errors.New("stop")
+}
+
+func (stopInstitution) FindTrxInstitutionProductByParams(context.Context, model.FindTrxInstitutionProductParams) ([]model.TrxInstitutionProduct, error) {
+	return nil, nil
+}
+
+func (stopInstitution) AtomicRestockProduct(context.Context, int64, int64) error {
+	return nil
+}
+
+func (stopInstitution) AtomicReduceProductStock(context.Context, int64, int64, bool) error {
+	return nil
 }
 
 type stopJourney struct {
@@ -155,7 +173,7 @@ func TestUpsertVisitProduct_LockedVisitRejectsAdministrator(t *testing.T) {
 
 func TestUpsertVisitProduct_UnlockedVisitIsNotLockError(t *testing.T) {
 	db := &lockPatientDB{visit: openVisitRow()}
-	uc := &VisitUC{PatientDB: db, InstitutionRepo: stopInstitution{}}
+	uc := &VisitUC{PatientDB: db, InstitutionRepo: stopInstitution{}, Transaction: noopTx{}}
 	err := uc.UpsertVisitProduct(adminCtx(), model.UpsertTrxVisitProductRequest{IDTrxPatientVisit: testVisitID})
 	if err == nil {
 		t.Fatal("expected the existing product lookup to fail")
@@ -304,7 +322,7 @@ func TestRejectIfCompensationLocked_MissingVisitReturns404(t *testing.T) {
 
 func TestArchivePatientVisit_LockedAndUnlocked(t *testing.T) {
 	lockedDB := &lockPatientDB{visit: lockedVisitRow()}
-	uc := &VisitUC{PatientDB: lockedDB}
+	uc := &VisitUC{PatientDB: lockedDB, Transaction: noopTx{}, InstitutionRepo: stopInstitution{}}
 	err := uc.ArchivePatientVisit(adminCtx(), model.ArchivePatientVisitRequest{ID: testVisitID})
 	assertLockError(t, err)
 	if lockedDB.deletedVisit {
@@ -318,6 +336,26 @@ func TestArchivePatientVisit_LockedAndUnlocked(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unlocked archive %v", err)
 	}
+	if !openDB.deletedVisit {
+		t.Fatal("unlocked visit did not archive")
+	}
+}
+
+func TestArchivePatientVisit_AcquiresRowLockBeforeArchive(t *testing.T) {
+	openDB := &lockPatientDB{visit: openVisitRow()}
+	uc := &VisitUC{PatientDB: openDB, Transaction: noopTx{}, InstitutionRepo: stopInstitution{}}
+
+	err := uc.ArchivePatientVisit(adminCtx(), model.ArchivePatientVisitRequest{ID: testVisitID})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	// Verify row lock was acquired
+	if !openDB.lockedVisitRow {
+		t.Fatal("ArchivePatientVisit must acquire row lock (FOR UPDATE) inside transaction before archive")
+	}
+
+	// Verify the visit was deleted
 	if !openDB.deletedVisit {
 		t.Fatal("unlocked visit did not archive")
 	}
