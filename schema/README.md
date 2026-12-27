@@ -56,6 +56,10 @@ atlas version
    make migrate-apply
    ```
 
+`make migrate-diff` cannot generate a nullable column with a `nextval` default (it fails with `NOT NULL constraint is required for bigserial column`). Write that SQL by hand in `schema/migrations/`, including the `CREATE SEQUENCE`, keep `schema.sql` matching, and run `make migrate-hash`.
+
+Write the default as `nextval('<sequence>'::text::regclass)`, as `mdl_mst_journey_board.board_serial` does. Without the `::text` cast, `make migrate-diff` and `make migrate-lint` fail for every later change. With it, `migrate-diff` accepts the column but leaves out the sequence.
+
 Do **not** rewrite migration files that are already recorded in `atlas.sum` and applied to shared environments. Add a new version instead.
 
 ## Local environments

@@ -1456,3 +1456,37 @@ CREATE INDEX IF NOT EXISTS idx_patient_visit_service_point
     ON mdl_trx_patient_visit (id_mst_service_point, id_mst_institution)
     WHERE delete_time IS NULL AND id_mst_service_point IS NOT NULL;
 
+
+-- ---- 20261227120000_expand_visit_serial_board_identity.sql ----
+
+ALTER TABLE mdl_mst_journey_board
+    ADD COLUMN board_serial int8 NULL,
+    ADD COLUMN public_id varchar(16) NULL,
+    ADD COLUMN hidden_at timestamptz NULL;
+
+CREATE SEQUENCE mdl_mst_journey_board_board_serial_seq
+    OWNED BY mdl_mst_journey_board.board_serial;
+
+-- Keep the ::text cast: without it migrate-diff and migrate-lint fail.
+ALTER TABLE mdl_mst_journey_board
+    ALTER COLUMN board_serial SET DEFAULT nextval('mdl_mst_journey_board_board_serial_seq'::text::regclass);
+
+CREATE UNIQUE INDEX ux_journey_board_board_serial
+    ON mdl_mst_journey_board (board_serial);
+
+CREATE UNIQUE INDEX ux_journey_board_public_id
+    ON mdl_mst_journey_board (public_id);
+
+-- One row per clinic: the next visit serial to hand out.
+CREATE TABLE mdl_mst_visit_serial (
+    id serial4 NOT NULL,
+    id_mst_institution int8 NOT NULL,
+    next_visit_serial_number int8 NOT NULL DEFAULT 1,
+    CONSTRAINT mdl_mst_visit_serial_pkey PRIMARY KEY (id)
+);
+
+CREATE UNIQUE INDEX ux_visit_serial_institution
+    ON mdl_mst_visit_serial (id_mst_institution);
+
+ALTER TABLE mdl_trx_patient_visit
+    ADD COLUMN visit_serial_number int8 NULL;
