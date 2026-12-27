@@ -135,6 +135,8 @@ Before `20260908120000`, if `doctor_id`/`nurse_id` are still varchar, fix invali
 
 ## Re-running the visit serial backfill
 
+Apply migrations `20261227120000` and `20261227130000` before deploying the application version that assigns visit serials. Without the first, creating and reading visits fails.
+
 `20261227130000_backfill_visit_serial_numbers.sql` numbers the visits that exist when it runs. Visits created after that, but before the application assigns serials itself, stay unnumbered. Once that application code is live, run the file once more:
 
 ```bash

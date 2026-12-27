@@ -9,6 +9,8 @@ import (
 
 type PatientDB interface {
 	RegisterNewPatient(ctx context.Context, patient *model.MstPatientInstitution) (err error)
+	// NextVisitSerialNumber takes the clinic's next visit number and holds its counter row until the caller's transaction ends.
+	NextVisitSerialNumber(ctx context.Context, clinicID int64) (int64, error)
 	RecordPatientVisit(ctx context.Context, request *model.TrxPatientVisit) (err error)
 	GetPatientVisitsRecordByPatientID(ctx context.Context, patientID int64) (mstPatientVisits []model.TrxPatientVisit, err error)
 	GetPatientVisitsByID(ctx context.Context, visitID int64) (mstPatientVisits model.TrxPatientVisit, err error)

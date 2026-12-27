@@ -78,6 +78,8 @@ func (d *wireVisitDB) GetPatientVisits(_ context.Context, p model.GetPatientVisi
 	return []model.GetPatientVisitResponse{{TrxPatientVisit: d.visit}}, nil
 }
 
+func (d *wireVisitDB) NextVisitSerialNumber(context.Context, int64) (int64, error) { return 1, nil }
+
 func (d *wireVisitDB) RecordPatientVisit(_ context.Context, visit *model.TrxPatientVisit) error {
 	copied := *visit
 	d.recorded = &copied

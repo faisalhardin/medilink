@@ -110,6 +110,12 @@ func (u *VisitUC) InsertNewVisit(ctx context.Context, req model.InsertNewVisitRe
 		return err
 	}
 
+	// Lock the counter before the visit insert: the serial backfill locks in the same order.
+	serial, err := u.PatientDB.NextVisitSerialNumber(ctx, institutionID)
+	if err != nil {
+		return errors.Wrap(err, WrapMsgInsertNewVisit)
+	}
+
 	newTrxVisit := &model.TrxPatientVisit{
 		IDMstPatient:                patientID,
 		IDMstInstitution:            institutionID,
@@ -117,6 +123,7 @@ func (u *VisitUC) InsertNewVisit(ctx context.Context, req model.InsertNewVisitRe
 		IDMstJourneyBoard:           journeyBoard.ID,
 		IDMstServicePoint:           roomID,
 		UpdateTimeMstJourneyPointID: time.Now().Unix(),
+		VisitSerialNumber:           sql.NullInt64{Int64: serial, Valid: true},
 	}
 
 	err = u.PatientDB.RecordPatientVisit(ctx, newTrxVisit)
@@ -163,6 +170,7 @@ func (u *VisitUC) GetPatientVisitDetail(ctx context.Context, req model.GetPatien
 			return nil
 		}
 		visitDetail.TrxPatientVisit = visit[0].TrxPatientVisit
+		visitDetail.VisitSerialNumber = null.NewInt64(visit[0].TrxPatientVisit.VisitSerialNumber.Int64, visit[0].TrxPatientVisit.VisitSerialNumber.Valid)
 		visitDetail.TrxPatientVisit.ShortIDMstJourneyPoint = visit[0].MstJourneyPoint.ShortID
 		visitDetail.MstPatient = visit[0].MstPatientInstitution
 		visitDetail.JourneyPoint = visit[0].MstJourneyPoint
@@ -292,10 +300,11 @@ func (u *VisitUC) ListPatientVisitDetailed(ctx context.Context, req model.GetPat
 	for _, visit := range visits {
 		visitIDs = append(visitIDs, visit.TrxPatientVisit.ID)
 		visitsDetails = append(visitsDetails, model.GetPatientVisitDetailResponse{
-			TrxPatientVisit: visit.TrxPatientVisit,
-			MstPatient:      visit.MstPatientInstitution,
-			JourneyPoint:    visit.MstJourneyPoint,
-			ServicePoint:    visit.MstServicePoint,
+			TrxPatientVisit:   visit.TrxPatientVisit,
+			VisitSerialNumber: null.NewInt64(visit.TrxPatientVisit.VisitSerialNumber.Int64, visit.TrxPatientVisit.VisitSerialNumber.Valid),
+			MstPatient:        visit.MstPatientInstitution,
+			JourneyPoint:      visit.MstJourneyPoint,
+			ServicePoint:      visit.MstServicePoint,
 		})
 	}
 
@@ -374,6 +383,7 @@ func (u *VisitUC) ListPatientVisits(ctx context.Context, req model.GetPatientVis
 	for _, visit := range visits {
 		visitResponse = append(visitResponse, model.ListPatientVisitBoards{
 			ID:                          visit.TrxPatientVisit.ID,
+			VisitSerialNumber:           null.NewInt64(visit.TrxPatientVisit.VisitSerialNumber.Int64, visit.TrxPatientVisit.VisitSerialNumber.Valid),
 			IDMstJourneyBoard:           visit.TrxPatientVisit.IDMstJourneyBoard,
 			ShortIDMstJourneyPoint:      visit.MstJourneyPoint.ShortID,
 			IDMstServicePoint:           visit.TrxPatientVisit.IDMstServicePoint,
