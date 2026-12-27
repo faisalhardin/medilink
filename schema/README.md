@@ -133,6 +133,18 @@ Steps:
 
 Before `20260908120000`, if `doctor_id`/`nurse_id` are still varchar, fix invalid UUID strings (see comments in that migration).
 
+## Re-running the visit serial backfill
+
+`20261227130000_backfill_visit_serial_numbers.sql` numbers the visits that exist when it runs. Visits created after that, but before the application assigns serials itself, stay unnumbered. Once that application code is live, run the file once more:
+
+```bash
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f schema/migrations/20261227130000_backfill_visit_serial_numbers.sql
+```
+
+- Use `psql`: Atlas does not re-run a version it has recorded. Do not edit Atlas's history to force it.
+- It prints how many visits and counter rows it wrote. Assigned numbers never change, and a run with nothing new reports 0 for both.
+- Visit writes wait while it runs. Plain reads do not.
+
 ## Optional: polish `schema.sql` from a live DB
 
 The checked-in `schema.sql` is an assembled starting point (IF NOT EXISTS style). For a clean inspect dump after migrations are applied:
