@@ -23,6 +23,7 @@ const (
 	WrapMsgGetPatientByID                   = WrapErrMsgPrefix + "GetPatientByID"
 	WrapMsgGetPatients                      = WrapErrMsgPrefix + "GetPatients"
 	WrapMsgRecordPatientVisit               = WrapErrMsgPrefix + "RecordPatientVisit"
+	WrapMsgNextVisitSerialNumber            = WrapErrMsgPrefix + "NextVisitSerialNumber"
 	WrapMsgGetPatientVisitRecordByPatientID = WrapErrMsgPrefix + "GetPatientVisitRecordByPatientID"
 	WrapMsgGetPatientVisitsByID             = WrapErrMsgPrefix + "GetPatientVisitsByID"
 	WrapMsgLockVisitRow                     = WrapErrMsgPrefix + "LockVisitRow"
@@ -190,6 +191,43 @@ func (c *Conn) GetPatients(ctx context.Context, params model.GetPatientParams) (
 	return
 }
 
+func (c *Conn) NextVisitSerialNumber(ctx context.Context, clinicID int64) (int64, error) {
+	session := xormlib.GetDBSession(ctx)
+	if session == nil {
+		return 0, errors.Wrap(errors.New("transaction session is required"), WrapMsgNextVisitSerialNumber)
+	}
+
+	_, err := session.Exec(
+		`INSERT INTO `+model.MstVisitSerialTableName+` (id_mst_institution, next_visit_serial_number) VALUES (?, 1) ON CONFLICT (id_mst_institution) DO NOTHING`,
+		clinicID,
+	)
+	if err != nil {
+		return 0, errors.Wrap(err, WrapMsgNextVisitSerialNumber)
+	}
+
+	var serial int64
+	has, err := session.SQL(
+		`SELECT next_visit_serial_number FROM `+model.MstVisitSerialTableName+` WHERE id_mst_institution = ? FOR UPDATE`,
+		clinicID,
+	).Get(&serial)
+	if err != nil {
+		return 0, errors.Wrap(err, WrapMsgNextVisitSerialNumber)
+	}
+	if !has {
+		return 0, errors.Wrap(constant.ErrorNoAffectedRow, WrapMsgNextVisitSerialNumber)
+	}
+
+	_, err = session.Exec(
+		`UPDATE `+model.MstVisitSerialTableName+` SET next_visit_serial_number = next_visit_serial_number + 1 WHERE id_mst_institution = ?`,
+		clinicID,
+	)
+	if err != nil {
+		return 0, errors.Wrap(err, WrapMsgNextVisitSerialNumber)
+	}
+
+	return serial, nil
+}
+
 func (c *Conn) RecordPatientVisit(ctx context.Context, request *model.TrxPatientVisit) (err error) {
 	session := xormlib.GetDBSession(ctx)
 	if session == nil {
@@ -304,7 +342,7 @@ func (c *Conn) GetPatientVisits(ctx context.Context, params model.GetPatientVisi
 
 	err = session.Alias("mtpv").
 		Where("mtpv.id_mst_institution = ?", params.IDMstInstitution).
-		Select("mtpv.id, mtpv.id_mst_journey_board, mtpv.action, mtpv.create_time, mtpv.update_time, mtpv.id_mst_journey_point, mtpv.id_mst_service_point, mtpv.mst_journey_point_id_update_unix_time, mtpv.product_cart, mmpi.id, mmpi.name, mmsp.id, mmsp.name, mmpi.sex, mmpi.uuid,  mmjp.short_id, mmjp.name").
+		Select("mtpv.id, mtpv.id_mst_journey_board, mtpv.action, mtpv.create_time, mtpv.update_time, mtpv.id_mst_journey_point, mtpv.id_mst_service_point, mtpv.mst_journey_point_id_update_unix_time, mtpv.product_cart, mtpv.visit_serial_number, mmpi.id, mmpi.name, mmsp.id, mmsp.name, mmpi.sex, mmpi.uuid,  mmjp.short_id, mmjp.name").
 		OrderBy("mtpv.create_time DESC").
 		Find(&trxPatientVisit)
 	if err != nil {
@@ -353,7 +391,9 @@ func (c *Conn) UpdatePatientVisit(ctx context.Context, updateRequest model.Updat
 		session.Cols("product_cart")
 	}
 
+	// Without Cols, xorm writes an unset sql.NullInt64 as NULL, which would erase the number.
 	_, err = session.
+		Omit("visit_serial_number").
 		ID(trxVisit.ID).
 		Where("id_mst_institution = ?", trxVisit.IDMstInstitution).
 		Update(&trxVisit)

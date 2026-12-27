@@ -9,6 +9,7 @@ const (
 	TrxPatientVisitTableName       = "mdl_trx_patient_visit"
 	DtlPatientVisitTableName       = "mdl_dtl_patient_visit"
 	TrxVisitProductTableName       = "mdl_trx_visit_product"
+	MstVisitSerialTableName        = "mdl_mst_visit_serial"
 )
 
 type MstPatientInstitution struct {

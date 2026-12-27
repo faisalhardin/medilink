@@ -356,6 +356,8 @@ const (
 	roomForeign  int64 = 901
 	roomOrphan   int64 = 902
 	roomArchived int64 = 903
+
+	stepVisitSerial int64 = 12
 )
 
 type stepEvents struct {
@@ -408,6 +410,8 @@ type stepPatient struct {
 	dtlParams  model.GetDtlPatientVisitParams
 	inserts    int
 	lockedVisit bool
+	serialClinics []int64
+	serialErr     error
 }
 
 func (p *stepPatient) GetDtlPatientVisit(ctx context.Context, params model.GetDtlPatientVisitParams) ([]model.DtlPatientVisitWithShortID, error) {
@@ -428,6 +432,12 @@ func (p *stepPatient) UpdateDtlPatientVisit(_ context.Context, detail *model.Dtl
 
 func (p *stepPatient) GetPatients(context.Context, model.GetPatientParams) ([]model.MstPatientInstitution, error) {
 	return []model.MstPatientInstitution{{ID: 5}}, nil
+}
+
+func (p *stepPatient) NextVisitSerialNumber(_ context.Context, clinicID int64) (int64, error) {
+	p.ev.add("serial")
+	p.serialClinics = append(p.serialClinics, clinicID)
+	return stepVisitSerial, p.serialErr
 }
 
 func (p *stepPatient) RecordPatientVisit(_ context.Context, visit *model.TrxPatientVisit) error {
