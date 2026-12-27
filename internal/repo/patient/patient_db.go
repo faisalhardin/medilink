@@ -320,6 +320,9 @@ func (c *Conn) GetPatientVisits(ctx context.Context, params model.GetPatientVisi
 	if params.IDPatientVisit > 0 {
 		session.Where("mtpv.id = ?", params.IDPatientVisit)
 	}
+	if params.VisitSerialNumber > 0 {
+		session.Where("mtpv.visit_serial_number = ?", params.VisitSerialNumber)
+	}
 
 	if params.IDMstJourneyBoard > 0 {
 		session.Where("mtpv.id_mst_journey_board = ?", params.IDMstJourneyBoard)

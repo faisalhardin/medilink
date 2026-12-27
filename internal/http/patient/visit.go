@@ -103,6 +103,29 @@ func (h *PatientHandler) GetPatientVisits(w http.ResponseWriter, r *http.Request
 	commonwriter.SetOKWithData(ctx, w, visits)
 }
 
+func (h *PatientHandler) GetPatientVisitBySerial(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+
+	serial, err := strconv.ParseInt(chi.URLParam(r, "serial"), 10, 64)
+	if err != nil {
+		errMsg := commonerr.SetNewBadRequest("invalid", "Invalid Visit Serial Number")
+		commonwriter.SetError(ctx, w, errMsg)
+		return
+	}
+	if serial <= 0 {
+		commonwriter.SetError(ctx, w, commonerr.Set404())
+		return
+	}
+
+	visit, err := h.VisitUC.GetPatientVisitDetailBySerial(ctx, serial)
+	if err != nil {
+		commonwriter.SetError(ctx, w, err)
+		return
+	}
+
+	commonwriter.SetOKWithData(ctx, w, visit)
+}
+
 func (h *PatientHandler) ListPatientVisitsDetailed(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 

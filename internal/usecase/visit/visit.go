@@ -274,6 +274,37 @@ func (u *VisitUC) GetPatientVisitDetail(ctx context.Context, req model.GetPatien
 	return
 }
 
+// GetPatientVisitDetailBySerial resolves the clinic's serial to a visit id first,
+// so nothing else is read for a visit the caller cannot see.
+func (u *VisitUC) GetPatientVisitDetailBySerial(ctx context.Context, serial int64) (visitDetail model.GetPatientVisitDetailResponse, err error) {
+	userDetail, found := auth.GetUserDetailFromCtx(ctx)
+	if !found {
+		err = commonerr.SetNewUnauthorizedAPICall()
+		return
+	}
+
+	// GetPatientVisits skips the serial filter for values <= 0.
+	if serial <= 0 {
+		err = commonerr.Set404()
+		return
+	}
+
+	visits, err := u.PatientDB.GetPatientVisits(ctx, model.GetPatientVisitParams{
+		IDMstInstitution:  userDetail.InstitutionID,
+		VisitSerialNumber: serial,
+	})
+	if err != nil {
+		err = errors.Wrap(err, WrapMsgGetPatientVisits)
+		return
+	}
+	if len(visits) == 0 {
+		err = commonerr.Set404()
+		return
+	}
+
+	return u.GetPatientVisitDetail(ctx, model.GetPatientVisitParams{IDPatientVisit: visits[0].TrxPatientVisit.ID})
+}
+
 func (u *VisitUC) ListPatientVisitDetailed(ctx context.Context, req model.GetPatientVisitParams) (visitsDetails []model.GetPatientVisitDetailResponse, err error) {
 
 	if req.CommonRequestPayload.Limit == 0 {

@@ -123,6 +123,7 @@ type GetPatientVisitParams struct {
 	PatientID              int64  `xorm:"id" schema:"-"`
 	PatientUUID            string `xorm:"uuid" schema:"patient_uuid"`
 	IDPatientVisit         int64  `xorm:"id_trx_patient_visit" schema:"visit_id"`
+	VisitSerialNumber      int64  `xorm:"visit_serial_number" schema:"-"`
 	IDMstInstitution       int64  `xorm:"id_mst_institution"`
 	IDMstJourneyBoard      int64  `schema:"journey_board_id"`
 	ShortIDMstJourneyPoint string `schema:"journey_point_id"`
