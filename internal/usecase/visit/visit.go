@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/faisalhardin/medilink/internal/entity/constant"
+	roleconst "github.com/faisalhardin/medilink/internal/entity/constant/role"
 	"github.com/faisalhardin/medilink/internal/entity/model"
 	anamnesarepo "github.com/faisalhardin/medilink/internal/entity/repo/anamnesa"
 	diagnosisrepo "github.com/faisalhardin/medilink/internal/entity/repo/diagnosis"
@@ -100,6 +101,9 @@ func (u *VisitUC) InsertNewVisit(ctx context.Context, req model.InsertNewVisitRe
 	}
 	if err != nil {
 		return errors.Wrap(err, WrapMsgInsertNewVisit)
+	}
+	if err = rejectIfBoardHidden(userDetail, journeyBoard); err != nil {
+		return err
 	}
 
 	patientID := mstPatient[0].ID
@@ -416,8 +420,9 @@ func (u *VisitUC) UpdatePatientVisit(ctx context.Context, req model.UpdatePatien
 		if err = u.rejectIfCompensationLocked(ctx, userDetail.InstitutionID, req.ID); err != nil {
 			return
 		}
-		// rooms only change on column moves
+		// rooms and boards only change on column moves
 		req.IDMstServicePoint = null.Int64{}
+		req.IDMstJourneyBoard = null.Int64{}
 		_, err = u.PatientDB.UpdatePatientVisit(ctx, req)
 		if err != nil {
 			return errors.Wrap(err, WrapMsgUpdatePatientVisit)
@@ -442,6 +447,17 @@ func (u *VisitUC) UpdatePatientVisit(ctx context.Context, req model.UpdatePatien
 		return commonerr.Set404()
 	}
 
+	journeyBoard, err := u.JourneyDB.GetJourneyBoardByJourneyPoint(ctx, *journeyPoint)
+	if err != nil {
+		if errors.Is(err, constant.ErrorRowNotFound) {
+			return commonerr.Set404()
+		}
+		return errors.Wrap(err, WrapMsgUpdatePatientVisit)
+	}
+	if err = rejectIfBoardHidden(userDetail, journeyBoard); err != nil {
+		return err
+	}
+
 	session, err := u.Transaction.Begin(ctx)
 	if err != nil {
 		return errors.Wrap(err, WrapMsgUpdatePatientVisit)
@@ -461,6 +477,7 @@ func (u *VisitUC) UpdatePatientVisit(ctx context.Context, req model.UpdatePatien
 		return err
 	}
 	req.IDMstJourneyPoint = null.Int64From(journeyPoint.ID)
+	req.IDMstJourneyBoard = null.Int64From(journeyBoard.ID)
 	req.IDMstServicePoint = null.Int64From(roomID)
 
 	// Every move inserts a step row (BE-7), including a return to an earlier stage and room.
@@ -511,6 +528,19 @@ func (u *VisitUC) ValidatePatientVisitExist(ctx context.Context, req ValidatePat
 	}
 
 	return
+}
+
+// rejectIfBoardHidden returns the unknown-column 404 when a caller who is not an
+// administrator targets a hidden board.
+func rejectIfBoardHidden(userDetail model.UserJWTPayload, board model.MstJourneyBoard) error {
+	if !board.HiddenAt.Valid {
+		return nil
+	}
+	userDetail.EnsureAuthSets()
+	if userDetail.RolesIDSet[roleconst.Administrator] {
+		return nil
+	}
+	return commonerr.Set404()
 }
 
 // RejectIfLocked returns 403 when compensation_locked_at is set.

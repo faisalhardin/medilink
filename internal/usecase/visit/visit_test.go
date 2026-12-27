@@ -479,6 +479,9 @@ type stepJourney struct {
 	locks  []int64
 	lists  int
 	fail   error
+
+	boards   map[string]model.MstJourneyBoard
+	boardErr error
 }
 
 func (j *stepJourney) ListColumnRooms(context.Context, int64, int64) ([]model.PickerRoom, error) {
@@ -516,7 +519,13 @@ func (j *stepJourney) GetJourneyPointByShortID(_ context.Context, shortID string
 	return j.column(shortID), nil
 }
 
-func (j *stepJourney) GetJourneyBoardByJourneyPoint(context.Context, model.MstJourneyPoint) (model.MstJourneyBoard, error) {
+func (j *stepJourney) GetJourneyBoardByJourneyPoint(_ context.Context, point model.MstJourneyPoint) (model.MstJourneyBoard, error) {
+	if j.boardErr != nil {
+		return model.MstJourneyBoard{}, j.boardErr
+	}
+	if board, ok := j.boards[point.ShortID]; ok {
+		return board, nil
+	}
 	return model.MstJourneyBoard{ID: 3}, nil
 }
 

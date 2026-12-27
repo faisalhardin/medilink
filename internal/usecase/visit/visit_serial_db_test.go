@@ -110,8 +110,52 @@ func newSerialDB(t *testing.T) *serialDB {
 		);
 		CREATE UNIQUE INDEX ux_visit_serial_institution ON mdl_mst_visit_serial (id_mst_institution);
 		CREATE TABLE mdl_mst_patient_institution (id serial4 PRIMARY KEY, "uuid" varchar, "name" varchar, sex varchar, delete_time timestamptz NULL);
-		CREATE TABLE mdl_mst_service_point (id serial4 PRIMARY KEY, "name" varchar);
-		CREATE TABLE mdl_mst_journey_point (id serial4 PRIMARY KEY, "name" varchar, short_id varchar);`)
+		CREATE TABLE mdl_mst_service_point (
+			id serial4 PRIMARY KEY,
+			"name" varchar,
+			id_mst_journey_board int8 NULL,
+			id_mst_institution int8 NULL,
+			delete_time timestamptz NULL
+		);
+		CREATE TABLE mdl_mst_journey_point (
+			id serial4 PRIMARY KEY,
+			"name" varchar,
+			short_id varchar,
+			"position" int4 NULL,
+			id_mst_journey_board int8 DEFAULT 0 NOT NULL,
+			id_mst_institution int8 DEFAULT 0 NOT NULL,
+			create_time timestamptz NULL,
+			update_time timestamptz NULL,
+			delete_time timestamptz NULL
+		);
+		CREATE TABLE mdl_map_service_point_journey_point (id_mst_service_point int8 NOT NULL, id_mst_journey_point int8 NOT NULL);
+		CREATE TABLE mdl_mst_journey_board (
+			id serial4 PRIMARY KEY,
+			"name" varchar NOT NULL,
+			id_mst_institution int8 NOT NULL,
+			create_time timestamptz NOT NULL,
+			update_time timestamptz NOT NULL,
+			delete_time timestamptz NULL,
+			hidden_at timestamptz NULL
+		);
+		CREATE TABLE mdl_trx_visit_product (
+			id serial4 PRIMARY KEY,
+			id_trx_institution_product int8 NOT NULL,
+			id_trx_patient_visit int8 NOT NULL,
+			quantity int4 NOT NULL,
+			unit_type varchar NOT NULL,
+			price numeric NOT NULL,
+			discount_rate numeric DEFAULT 0 NOT NULL,
+			discount_price numeric DEFAULT 0 NOT NULL,
+			total_price numeric NOT NULL,
+			adjusted_price numeric NULL,
+			create_time timestamptz NOT NULL,
+			update_time timestamptz NOT NULL,
+			delete_time timestamptz NULL,
+			id_mst_institution int8 DEFAULT 0 NOT NULL,
+			id_dtl_patient_visit int8 DEFAULT 0 NOT NULL,
+			"name" varchar NULL
+		);`)
 	return d
 }
 
