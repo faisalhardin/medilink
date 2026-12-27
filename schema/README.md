@@ -56,6 +56,14 @@ atlas version
    make migrate-apply
    ```
 
+`make migrate-diff` cannot generate a nullable column with a `nextval` default (it fails with `NOT NULL constraint is required for bigserial column`). Write that SQL by hand in `schema/migrations/`, keep `schema.sql` matching, and run `make migrate-hash`.
+
+`mdl_mst_journey_board.board_serial` is such a column. While it is nullable, `make migrate-diff` and `make migrate-lint` fail with the same error, because the dev URL in `atlas.hcl` sets `search_path=public`. Override the dev URL without it:
+
+```bash
+atlas migrate diff add_foo --env local --dev-url "docker://postgres/15/atlas_dev"
+```
+
 Do **not** rewrite migration files that are already recorded in `atlas.sum` and applied to shared environments. Add a new version instead.
 
 ## Local environments
