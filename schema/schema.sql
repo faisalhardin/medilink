@@ -1467,8 +1467,9 @@ ALTER TABLE mdl_mst_journey_board
 CREATE SEQUENCE mdl_mst_journey_board_board_serial_seq
     OWNED BY mdl_mst_journey_board.board_serial;
 
+-- Keep the ::text cast: without it migrate-diff and migrate-lint fail.
 ALTER TABLE mdl_mst_journey_board
-    ALTER COLUMN board_serial SET DEFAULT nextval('mdl_mst_journey_board_board_serial_seq');
+    ALTER COLUMN board_serial SET DEFAULT nextval('mdl_mst_journey_board_board_serial_seq'::text::regclass);
 
 CREATE UNIQUE INDEX ux_journey_board_board_serial
     ON mdl_mst_journey_board (board_serial);

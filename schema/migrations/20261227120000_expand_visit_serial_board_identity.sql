@@ -2,6 +2,7 @@
 --
 -- Written by hand: `atlas migrate diff` rejects a nullable column with a
 -- nextval default ("NOT NULL constraint is required for bigserial column").
+-- With the ::text cast used below it accepts the column but omits the sequence.
 --
 -- Order and the single transaction matter. The first ALTER TABLE locks
 -- mdl_mst_journey_board until commit, so no board can be created between the
@@ -32,8 +33,11 @@ SELECT setval(
     false
 );
 
+-- Keep the ::text cast. Without it Atlas reads the column as bigserial, and
+-- `make migrate-diff` and `make migrate-lint` fail for every later change.
+-- The sequence is looked up by name on each insert, so do not rename it alone.
 ALTER TABLE mdl_mst_journey_board
-    ALTER COLUMN board_serial SET DEFAULT nextval('mdl_mst_journey_board_board_serial_seq');
+    ALTER COLUMN board_serial SET DEFAULT nextval('mdl_mst_journey_board_board_serial_seq'::text::regclass);
 
 CREATE UNIQUE INDEX ux_journey_board_board_serial
     ON mdl_mst_journey_board (board_serial);
