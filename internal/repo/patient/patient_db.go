@@ -391,9 +391,10 @@ func (c *Conn) UpdatePatientVisit(ctx context.Context, updateRequest model.Updat
 		session.Cols("product_cart")
 	}
 
-	// Without Cols, xorm writes an unset sql.NullInt64 as NULL, which would erase the number.
+	// Without Cols, xorm writes unset sql.Null* fields as NULL, which would erase the serial number
+	// and the compensation lock.
 	_, err = session.
-		Omit("visit_serial_number").
+		Omit("visit_serial_number", "compensation_locked_at", "worksheet_id", "compensation_period_id").
 		ID(trxVisit.ID).
 		Where("id_mst_institution = ?", trxVisit.IDMstInstitution).
 		Update(&trxVisit)
