@@ -1,6 +1,7 @@
 package model
 
 import (
+	"database/sql"
 	"time"
 
 	"github.com/faisalhardin/medilink/internal/library/util/shortid"
@@ -15,6 +16,9 @@ type MstJourneyBoard struct {
 	CreateTime       time.Time  `xorm:"'create_time' created" json:"create_time"`
 	UpdateTime       time.Time  `xorm:"'update_time' updated" json:"update_time"`
 	DeleteTime       *time.Time `xorm:"'delete_time' deleted" json:"-" `
+
+	// HiddenAt is read-only (<-). Otherwise every board update would write it back as NULL.
+	HiddenAt sql.NullTime `xorm:"<- 'hidden_at'" json:"-"`
 }
 
 type GetJourneyBoardParams struct {

@@ -1,8 +1,10 @@
 package model
 
 import (
+	"database/sql"
 	"encoding/json"
 	"testing"
+	"time"
 )
 
 func TestParseSyncStatusAcceptsOnlyFiveStatuses(t *testing.T) {
@@ -16,6 +18,21 @@ func TestParseSyncStatusAcceptsOnlyFiveStatuses(t *testing.T) {
 		if got, ok := ParseSyncStatus(s); ok || got != "" {
 			t.Fatalf("ParseSyncStatus(%q) = %q, %v, want reject", s, got, ok)
 		}
+	}
+}
+
+func TestJourneyBoardJSONOmitsHiddenAt(t *testing.T) {
+	at := time.Date(2026, 12, 27, 0, 0, 0, 0, time.UTC)
+	got, err := json.Marshal(MstJourneyBoard{
+		ID: 3, Name: "Board", IDMstInstitution: 1, CreateTime: at, UpdateTime: at,
+		HiddenAt: sql.NullTime{Time: at, Valid: true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"id":3,"name":"Board","create_time":"2026-12-27T00:00:00Z","update_time":"2026-12-27T00:00:00Z"}`
+	if string(got) != want {
+		t.Fatalf("got %s want %s", got, want)
 	}
 }
 
