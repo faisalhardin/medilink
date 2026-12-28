@@ -5,7 +5,8 @@
 - `make build` — binary `./main`
 - `make watch` — air live reload (prompts install if missing)
 - `make app` — `.env-dist`→`.env`, realize start `medilink` (ISLOCAL=1)
-- `go run cmd/job/main.go` / `go run cmd/cleanup/main.go` — workers
+- `go run cmd/job/main.go` / `go run cmd/cleanup/main.go` — workers (job without argument = odontogram job)
+- `go run cmd/job/main.go encode-board-public-ids` — fill null board `public_id` from `board_serial`; safe to rerun; needs the target env's alphabet
 
 ## Deps
 - `go mod tidy` from backend root (module medilink, not workspace root)
@@ -22,6 +23,7 @@
 ## Config
 - Copy `files/etc/medilink/medilink.development.yaml.example` → `medilink.development.yaml` (gitignored)
 - Default API `127.0.0.1:8080`; frontend callback often `http://127.0.0.1:5173`
+- API and `encode-board-public-ids` need `journey_board.sqids_alphabet` or env `JOURNEY_BOARD_SQIDS_ALPHABET` (overrides YAML): private shuffled unique ASCII letters/digits, never committed, never changed per env. The example placeholder is rejected.
 
 ## Test / clean
 - `make test` → `go test ./tests -v` only

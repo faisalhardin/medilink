@@ -5,7 +5,7 @@ Module: `github.com/faisalhardin/medilink`. Path: workspace `backend/`; sibling 
 
 ## Source map
 - `cmd/api` — HTTP server DI wire-up
-- `cmd/job`, `cmd/cleanup` — batch/workers
+- `cmd/job`, `cmd/cleanup` — batch/workers; `cmd/job encode-board-public-ids` fills null board `public_id`
 - `internal/server` — Chi routes (`/v1/...`, `/ping`)
 - `internal/http/<domain>` — handlers
 - `internal/usecase/<domain>` — business logic
