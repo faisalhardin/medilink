@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log"
+	"os"
 	"time"
 
 	ilog "github.com/faisalhardin/medilink/cmd/log"
@@ -13,21 +14,39 @@ import (
 	liblog "github.com/faisalhardin/medilink/internal/library/common/log"
 	"github.com/faisalhardin/medilink/internal/library/db/xorm"
 	xormlib "github.com/faisalhardin/medilink/internal/library/db/xorm"
+	"github.com/faisalhardin/medilink/internal/library/util/boardid"
 	journeyrepo "github.com/faisalhardin/medilink/internal/repo/journey"
 	odontogramrepo "github.com/faisalhardin/medilink/internal/repo/odontogram"
 	patientrepo "github.com/faisalhardin/medilink/internal/repo/patient"
 	staffrepo "github.com/faisalhardin/medilink/internal/repo/staff"
+	journeyuc "github.com/faisalhardin/medilink/internal/usecase/journey"
 )
 
 const (
 	repoName = "medilink"
+
+	// encodeBoardPublicIDsCommand fills missing board public ids. With no argument the odontogram job runs.
+	encodeBoardPublicIDsCommand = "encode-board-public-ids"
 )
 
 func main() {
+	args := os.Args[1:]
+	encodeBoards := len(args) == 1 && args[0] == encodeBoardPublicIDsCommand
+	if len(args) > 0 && !encodeBoards {
+		log.Fatalf("usage: job [%s]", encodeBoardPublicIDsCommand)
+	}
 
 	cfg, err := config.New(repoName)
 	if err != nil {
 		log.Fatalf("failed to init the config: %v", err)
+	}
+
+	var boardEncoder *boardid.Encoder
+	if encodeBoards {
+		boardEncoder, err = boardid.New(cfg.JourneyBoard.SqidsAlphabet)
+		if err != nil {
+			log.Fatalf("failed to init the board id encoder: %v", err)
+		}
 	}
 
 	vault, err := config.NewVault()
@@ -50,6 +69,13 @@ func main() {
 	journeyDB := journeyrepo.NewJourneyDB(&journeyrepo.JourneyDB{
 		DB: db,
 	})
+
+	if encodeBoards {
+		if err := journeyuc.NewBoardPublicIDJob(journeyDB, boardEncoder).Run(context.Background()); err != nil {
+			log.Fatalf("failed to encode board public ids: %v", err)
+		}
+		return
+	}
 
 	patientConn := &patientrepo.Conn{DB: db}
 	patientDB := patientrepo.NewPatientDB(patientConn)
