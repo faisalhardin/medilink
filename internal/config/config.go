@@ -19,6 +19,7 @@ type Config struct {
 	WebConfig          WebConfig          `yaml:"web_config"`
 	SatuSehatConfig    SatuSehatConfig    `yaml:"satusehat_config"`
 	IdempotencyConfig  IdempotencyConfig  `yaml:"idempotency_config"`
+	JourneyBoard       JourneyBoard       `yaml:"journey_board"`
 }
 
 type WebConfig struct {
@@ -114,10 +115,21 @@ type IdempotencyConfig struct {
 	PollMaxInMs  int `yaml:"poll_max_in_ms"`
 }
 
+type JourneyBoard struct {
+	MaxPerClinic int `yaml:"max_per_clinic"`
+	// SqidsAlphabet is a secret: never log it. New does not validate it; boardid.New does.
+	SqidsAlphabet string `yaml:"sqids_alphabet"`
+}
+
 type SatuSehatAuth struct {
 	ClientID     string `json:"client_id"`     // Client ID from Kementerian Kesehatan
 	ClientSecret string `json:"client_secret"` // Client Secret from Kementerian Kesehatan
 }
+
+const (
+	defaultMaxBoardsPerClinic = 3
+	envBoardSqidsAlphabet     = "JOURNEY_BOARD_SQIDS_ALPHABET"
+)
 
 func New(repoName string) (*Config, error) {
 	dir, _ := os.Getwd()
@@ -144,6 +156,13 @@ func New(repoName string) (*Config, error) {
 	err = yaml.NewDecoder(f).Decode(&cfg)
 	if err != nil {
 		return nil, err
+	}
+
+	if cfg.JourneyBoard.MaxPerClinic <= 0 {
+		cfg.JourneyBoard.MaxPerClinic = defaultMaxBoardsPerClinic
+	}
+	if alphabet := os.Getenv(envBoardSqidsAlphabet); alphabet != "" {
+		cfg.JourneyBoard.SqidsAlphabet = alphabet
 	}
 	return &cfg, nil
 }

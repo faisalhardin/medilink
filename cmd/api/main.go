@@ -71,6 +71,7 @@ import (
 
 	"github.com/faisalhardin/medilink/internal/library/idempotency"
 	mwmodule "github.com/faisalhardin/medilink/internal/library/middlewares/auth"
+	"github.com/faisalhardin/medilink/internal/library/util/boardid"
 	"github.com/faisalhardin/medilink/internal/server"
 	"github.com/gorilla/sessions"
 	_ "github.com/lib/pq"
@@ -90,6 +91,10 @@ func main() {
 	cfg, err := config.New(repoName)
 	if err != nil {
 		log.Fatalf("failed to init the config: %v", err)
+	}
+
+	if _, err := boardid.New(cfg.JourneyBoard.SqidsAlphabet); err != nil {
+		log.Fatalf("failed to init the board id encoder: %v", err)
 	}
 
 	vault, err := config.NewVault()
