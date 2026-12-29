@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"time"
 
@@ -1025,18 +1024,14 @@ func (u *VisitUC) InsertVisitProduct(ctx context.Context, req model.InsertTrxVis
 		// Calculate total price with discount using decimal precision
 		sumPrice := calculateTotalPriceWithDiscount(productItem.Price, quantity, discountRate, discountPrice)
 
-		// Validate adjusted price doesn't exceed calculated total
+		// adjusted_price has no upper bound: it may exceed the line total.
 		requestedAdjustedPrice := mapRequestedProductIDToTrxInstitutionProducts[productItem.ID].AdjustedPrice
 		if requestedAdjustedPrice.Valid && requestedAdjustedPrice.Float64 < 0 {
 			err = commonerr.SetNewBadRequest("invalid price", "adjusted price cannot be negative")
 			return
 		}
-		if requestedAdjustedPrice.Valid && requestedAdjustedPrice.Float64 > sumPrice {
-			err = commonerr.SetNewBadRequest("invalid price", fmt.Sprintf("adjusted price must not exceed total price %v", sumPrice))
-			return
-		}
 
-		// Convert adjusted_price to nullable: 0 means NULL (use total_price for commission)
+		// Omitted adjusted_price is stored as NULL (commission uses total_price).
 		adjustedPriceNull := toNullableFloat64(requestedAdjustedPrice)
 
 		// Insert the visit product record into the database

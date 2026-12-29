@@ -100,6 +100,9 @@ func TestVisitProductDB_AdjustedPriceZeroNullAndNegative(t *testing.T) {
 	f := newProductFixture(t)
 	f.mustSave(t, `[{"id":1,"quantity":1,"adjusted_price":0}]`)
 	f.assert(t, liveLines, "1x1 total=10000 adj=0")
+	// No upper bound: a value above the line total is kept.
+	f.mustSave(t, `[{"id":1,"quantity":1,"adjusted_price":25000}]`)
+	f.assert(t, liveLines, "1x1 total=10000 adj=25000")
 	f.mustSave(t, `[{"id":1,"quantity":1}]`)
 	f.assert(t, liveLines, "1x1 total=10000 adj=null")
 	if err := f.save(t, `[{"id":1,"quantity":2,"adjusted_price":-1}]`); err == nil {
