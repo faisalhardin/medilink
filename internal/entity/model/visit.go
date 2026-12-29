@@ -27,6 +27,7 @@ type TrxPatientVisit struct {
 	CompensationPeriodID        sql.NullInt64   `xorm:"'compensation_period_id' null" json:"-"`
 	CompensationLockedAt        sql.NullTime    `xorm:"'compensation_locked_at' null" json:"-"`
 	WorksheetID                 sql.NullInt64   `xorm:"'worksheet_id' null" json:"-"`
+	VisitSerialNumber           sql.NullInt64   `xorm:"'visit_serial_number' null" json:"-"`
 }
 
 func (tbl *TrxPatientVisit) BeforeUpdate() {
@@ -52,7 +53,8 @@ type DtlPatientVisit struct {
 
 type DtlPatientVisitWithShortID struct {
 	DtlPatientVisit        `xorm:"extends"`
-	ShortIDMstJourneyPoint string `xorm:"'short_id'" json:"journey_point_id"`
+	ShortIDMstJourneyPoint string      `xorm:"'short_id'" json:"journey_point_id"`
+	ServicePointName       null.String `xorm:"'service_point_name'" json:"service_point_name"`
 }
 
 type GetDtlPatientVisitParams struct {
@@ -121,6 +123,7 @@ type GetPatientVisitParams struct {
 	PatientID              int64  `xorm:"id" schema:"-"`
 	PatientUUID            string `xorm:"uuid" schema:"patient_uuid"`
 	IDPatientVisit         int64  `xorm:"id_trx_patient_visit" schema:"visit_id"`
+	VisitSerialNumber      int64  `xorm:"visit_serial_number" schema:"-"`
 	IDMstInstitution       int64  `xorm:"id_mst_institution"`
 	IDMstJourneyBoard      int64  `schema:"journey_board_id"`
 	ShortIDMstJourneyPoint string `schema:"journey_point_id"`
@@ -135,19 +138,20 @@ type GetPatientVisitResponse struct {
 }
 
 type ListPatientVisitBoards struct {
-	ID                          int64     `xorm:"'id' pk autoincr" json:"id"`
-	IDMstJourneyBoard           int64     `xorm:"'id_mst_journey_board'" json:"board_id"`
-	ShortIDMstJourneyPoint      string    `xorm:"'id_mst_journey_point' null" json:"journey_point_id"`
-	IDMstServicePoint           int64     `xorm:"'id_mst_service_point' null" json:"service_point_id"`
-	NameMstServicePoint         string    `xorm:"'service_point_name'" json:"service_point_name"`
-	Action                      string    `xorm:"'action'" json:"action"`
-	Status                      string    `xorm:"'status'" json:"status"`
-	Notes                       string    `xorm:"'notes'" json:"notes"`
-	CreateTime                  time.Time `json:"create_time" xorm:"'create_time' created"`
-	UUID                        string    `json:"uuid" xorm:"'uuid' <-"`
-	Name                        string    `json:"name" xorm:"'name'"`
-	Sex                         string    `json:"sex" xorm:"'sex'"`
-	UpdateTimeMstJourneyPointID int64     `json:"column_update_time" xorm:"'mst_journey_point_id_update_unix_time' created"`
+	ID                          int64      `xorm:"'id' pk autoincr" json:"id"`
+	VisitSerialNumber           null.Int64 `xorm:"'visit_serial_number' null" json:"visit_serial_number"`
+	IDMstJourneyBoard           int64      `xorm:"'id_mst_journey_board'" json:"board_id"`
+	ShortIDMstJourneyPoint      string     `xorm:"'id_mst_journey_point' null" json:"journey_point_id"`
+	IDMstServicePoint           int64      `xorm:"'id_mst_service_point' null" json:"service_point_id"`
+	NameMstServicePoint         string     `xorm:"'service_point_name'" json:"service_point_name"`
+	Action                      string     `xorm:"'action'" json:"action"`
+	Status                      string     `xorm:"'status'" json:"status"`
+	Notes                       string     `xorm:"'notes'" json:"notes"`
+	CreateTime                  time.Time  `json:"create_time" xorm:"'create_time' created"`
+	UUID                        string     `json:"uuid" xorm:"'uuid' <-"`
+	Name                        string     `json:"name" xorm:"'name'"`
+	Sex                         string     `json:"sex" xorm:"'sex'"`
+	UpdateTimeMstJourneyPointID int64      `json:"column_update_time" xorm:"'mst_journey_point_id_update_unix_time' created"`
 }
 
 type DtlPatientVisitRequest struct {
@@ -168,14 +172,15 @@ type InsertPatientVisitRequest struct {
 
 type GetPatientVisitDetailResponse struct {
 	TrxPatientVisit
-	DtlPatientVisit []DtlPatientVisitWithShortID `json:"patient_journeypoints"`
-	MstPatient      MstPatientInstitution        `json:"patient"`
-	JourneyPoint    MstJourneyPoint              `json:"journey_point"`
-	ServicePoint    MstServicePoint              `json:"service_point"`
-	Products        []TrxVisitProduct            `json:"products"`
-	Anamnesa        null.JSON                    `json:"anamnesa"`
-	Diagnoses       []DiagnosisResponse          `json:"diagnoses"`
-	Procedures      []ProcedureEntry             `json:"procedures"`
+	VisitSerialNumber null.Int64                   `json:"visit_serial_number"`
+	DtlPatientVisit   []DtlPatientVisitWithShortID `json:"patient_journeypoints"`
+	MstPatient        MstPatientInstitution        `json:"patient"`
+	JourneyPoint      MstJourneyPoint              `json:"journey_point"`
+	ServicePoint      MstServicePoint              `json:"service_point"`
+	Products          []TrxVisitProduct            `json:"products"`
+	Anamnesa          null.JSON                    `json:"anamnesa"`
+	Diagnoses         []DiagnosisResponse          `json:"diagnoses"`
+	Procedures        []ProcedureEntry             `json:"procedures"`
 }
 
 // AnamnesaDetailedToNullJSON encodes an optional anamnesa payload for APIs that

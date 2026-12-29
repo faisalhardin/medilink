@@ -3,12 +3,14 @@ package patient
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/faisalhardin/medilink/internal/entity/constant"
 	"github.com/faisalhardin/medilink/internal/entity/model"
@@ -77,6 +79,8 @@ func (d *wireVisitDB) GetPatientVisits(_ context.Context, p model.GetPatientVisi
 	}
 	return []model.GetPatientVisitResponse{{TrxPatientVisit: d.visit}}, nil
 }
+
+func (d *wireVisitDB) NextVisitSerialNumber(context.Context, int64) (int64, error) { return 1, nil }
 
 func (d *wireVisitDB) RecordPatientVisit(_ context.Context, visit *model.TrxPatientVisit) error {
 	copied := *visit
@@ -178,6 +182,8 @@ type wireJourney struct {
 	journeyrepo.JourneyDB
 	miss  map[string]struct{}
 	rooms []model.PickerRoom
+	// hiddenBoards are the short ids of columns on a hidden board.
+	hiddenBoards map[string]struct{}
 }
 
 func (j wireJourney) GetJourneyPointByShortID(_ context.Context, shortID string, institutionID int64) (*model.MstJourneyPoint, error) {
@@ -190,8 +196,9 @@ func (j wireJourney) GetJourneyPointByShortID(_ context.Context, shortID string,
 	}, nil
 }
 
-func (wireJourney) GetJourneyBoardByJourneyPoint(context.Context, model.MstJourneyPoint) (model.MstJourneyBoard, error) {
-	return model.MstJourneyBoard{ID: 3}, nil
+func (j wireJourney) GetJourneyBoardByJourneyPoint(_ context.Context, point model.MstJourneyPoint) (model.MstJourneyBoard, error) {
+	_, hidden := j.hiddenBoards[point.ShortID]
+	return model.MstJourneyBoard{ID: 3, HiddenAt: sql.NullTime{Time: time.Now(), Valid: hidden}}, nil
 }
 
 func (j wireJourney) ListColumnRooms(context.Context, int64, int64) ([]model.PickerRoom, error) {
@@ -205,7 +212,7 @@ func (j wireJourney) LockRoomShare(_ context.Context, clinicID, roomID int64) (*
 func wireUC(db *wireVisitDB, rooms []model.PickerRoom) *visituc.VisitUC {
 	return &visituc.VisitUC{
 		PatientDB:       db,
-		JourneyDB:       wireJourney{miss: map[string]struct{}{"nosuchxx": {}}, rooms: rooms},
+		JourneyDB:       wireJourney{miss: map[string]struct{}{"nosuchxx": {}}, rooms: rooms, hiddenBoards: map[string]struct{}{"hiddenjp": {}}},
 		InstitutionRepo: wireInstitution{db: db},
 		AnamnesaDB:      wireAnamnesa{},
 		DiagnosisDB:     wireDiagnosis{},
@@ -479,6 +486,46 @@ func TestHiddenVisit404Wire(t *testing.T) {
 		printWire(t, "PUT /v1/visit/100 room_not_in_column", rec, commonerr.RoomNotInColumn())
 		assertNoColumnWrite(t, db)
 	})
+}
+
+func TestHiddenBoard404Wire(t *testing.T) {
+	rooms := []model.PickerRoom{{ID: 11, Name: "A"}, {ID: 12, Name: "B"}}
+	locked := ownVisit()
+	locked.CompensationLockedAt = sql.NullTime{Time: time.Now(), Valid: true}
+	create := func(h *PatientHandler, column string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		h.InsertNewVisit(rec, wireReq(http.MethodPost, "/v1/visit", `{"patient_uuid":"p","journey_point_id":"`+column+`"}`, ""))
+		return rec
+	}
+	move := func(h *PatientHandler, column string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		h.UpdatePatientVisit(rec, wireReq(http.MethodPatch, "/v1/visit/100", `{"journey_point_id":"`+column+`"}`, "100"))
+		return rec
+	}
+	for _, tc := range []struct {
+		name  string
+		send  func(*PatientHandler, string) *httptest.ResponseRecorder
+		visit model.TrxPatientVisit
+		rooms []model.PickerRoom
+	}{
+		{name: "POST /v1/visit", send: create, visit: ownVisit()},
+		{name: "POST /v1/visit several rooms", send: create, visit: ownVisit(), rooms: rooms},
+		{name: "PATCH /v1/visit/100", send: move, visit: ownVisit()},
+		{name: "PATCH /v1/visit/100 several rooms", send: move, visit: ownVisit(), rooms: rooms},
+		{name: "PATCH /v1/visit/100 locked visit", send: move, visit: locked},
+	} {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			db := &wireVisitDB{visit: tc.visit}
+			h := &PatientHandler{VisitUC: wireUC(db, tc.rooms)}
+			unknown, hidden := tc.send(h, "nosuchxx"), tc.send(h, "hiddenjp")
+			printWire(t, tc.name+" hidden board", hidden, commonerr.Set404())
+			if hidden.Code != unknown.Code || !bytes.Equal(hidden.Body.Bytes(), unknown.Body.Bytes()) {
+				t.Fatalf("hidden %d %s unknown %d %s", hidden.Code, hidden.Body.Bytes(), unknown.Code, unknown.Body.Bytes())
+			}
+			assertNoColumnWrite(t, db)
+		})
+	}
 }
 
 func mustWire(t *testing.T, err error) []byte {

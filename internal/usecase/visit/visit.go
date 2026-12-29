@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/faisalhardin/medilink/internal/entity/constant"
+	roleconst "github.com/faisalhardin/medilink/internal/entity/constant/role"
 	"github.com/faisalhardin/medilink/internal/entity/model"
 	anamnesarepo "github.com/faisalhardin/medilink/internal/entity/repo/anamnesa"
 	diagnosisrepo "github.com/faisalhardin/medilink/internal/entity/repo/diagnosis"
@@ -147,6 +148,9 @@ func (u *VisitUC) InsertNewVisit(ctx context.Context, req model.InsertNewVisitRe
 	if err != nil {
 		return errors.Wrap(err, WrapMsgInsertNewVisit)
 	}
+	if err = rejectIfBoardHidden(userDetail, journeyBoard); err != nil {
+		return err
+	}
 
 	patientID := mstPatient[0].ID
 	institutionID := userDetail.InstitutionID
@@ -156,6 +160,12 @@ func (u *VisitUC) InsertNewVisit(ctx context.Context, req model.InsertNewVisitRe
 		return err
 	}
 
+	// Lock the counter before the visit insert: the serial backfill locks in the same order.
+	serial, err := u.PatientDB.NextVisitSerialNumber(ctx, institutionID)
+	if err != nil {
+		return errors.Wrap(err, WrapMsgInsertNewVisit)
+	}
+
 	newTrxVisit := &model.TrxPatientVisit{
 		IDMstPatient:                patientID,
 		IDMstInstitution:            institutionID,
@@ -163,6 +173,7 @@ func (u *VisitUC) InsertNewVisit(ctx context.Context, req model.InsertNewVisitRe
 		IDMstJourneyBoard:           journeyBoard.ID,
 		IDMstServicePoint:           roomID,
 		UpdateTimeMstJourneyPointID: time.Now().Unix(),
+		VisitSerialNumber:           sql.NullInt64{Int64: serial, Valid: true},
 	}
 
 	err = u.PatientDB.RecordPatientVisit(ctx, newTrxVisit)
@@ -209,6 +220,7 @@ func (u *VisitUC) GetPatientVisitDetail(ctx context.Context, req model.GetPatien
 			return nil
 		}
 		visitDetail.TrxPatientVisit = visit[0].TrxPatientVisit
+		visitDetail.VisitSerialNumber = null.NewInt64(visit[0].TrxPatientVisit.VisitSerialNumber.Int64, visit[0].TrxPatientVisit.VisitSerialNumber.Valid)
 		visitDetail.TrxPatientVisit.ShortIDMstJourneyPoint = visit[0].MstJourneyPoint.ShortID
 		visitDetail.MstPatient = visit[0].MstPatientInstitution
 		visitDetail.JourneyPoint = visit[0].MstJourneyPoint
@@ -308,6 +320,37 @@ func (u *VisitUC) GetPatientVisitDetail(ctx context.Context, req model.GetPatien
 	return
 }
 
+// GetPatientVisitDetailBySerial resolves the clinic's serial to a visit id first,
+// so nothing else is read for a visit the caller cannot see.
+func (u *VisitUC) GetPatientVisitDetailBySerial(ctx context.Context, serial int64) (visitDetail model.GetPatientVisitDetailResponse, err error) {
+	userDetail, found := auth.GetUserDetailFromCtx(ctx)
+	if !found {
+		err = commonerr.SetNewUnauthorizedAPICall()
+		return
+	}
+
+	// GetPatientVisits skips the serial filter for values <= 0.
+	if serial <= 0 {
+		err = commonerr.Set404()
+		return
+	}
+
+	visits, err := u.PatientDB.GetPatientVisits(ctx, model.GetPatientVisitParams{
+		IDMstInstitution:  userDetail.InstitutionID,
+		VisitSerialNumber: serial,
+	})
+	if err != nil {
+		err = errors.Wrap(err, WrapMsgGetPatientVisits)
+		return
+	}
+	if len(visits) == 0 {
+		err = commonerr.Set404()
+		return
+	}
+
+	return u.GetPatientVisitDetail(ctx, model.GetPatientVisitParams{IDPatientVisit: visits[0].TrxPatientVisit.ID})
+}
+
 func (u *VisitUC) ListPatientVisitDetailed(ctx context.Context, req model.GetPatientVisitParams) (visitsDetails []model.GetPatientVisitDetailResponse, err error) {
 
 	if req.CommonRequestPayload.Limit == 0 {
@@ -338,10 +381,11 @@ func (u *VisitUC) ListPatientVisitDetailed(ctx context.Context, req model.GetPat
 	for _, visit := range visits {
 		visitIDs = append(visitIDs, visit.TrxPatientVisit.ID)
 		visitsDetails = append(visitsDetails, model.GetPatientVisitDetailResponse{
-			TrxPatientVisit: visit.TrxPatientVisit,
-			MstPatient:      visit.MstPatientInstitution,
-			JourneyPoint:    visit.MstJourneyPoint,
-			ServicePoint:    visit.MstServicePoint,
+			TrxPatientVisit:   visit.TrxPatientVisit,
+			VisitSerialNumber: null.NewInt64(visit.TrxPatientVisit.VisitSerialNumber.Int64, visit.TrxPatientVisit.VisitSerialNumber.Valid),
+			MstPatient:        visit.MstPatientInstitution,
+			JourneyPoint:      visit.MstJourneyPoint,
+			ServicePoint:      visit.MstServicePoint,
 		})
 	}
 
@@ -420,6 +464,7 @@ func (u *VisitUC) ListPatientVisits(ctx context.Context, req model.GetPatientVis
 	for _, visit := range visits {
 		visitResponse = append(visitResponse, model.ListPatientVisitBoards{
 			ID:                          visit.TrxPatientVisit.ID,
+			VisitSerialNumber:           null.NewInt64(visit.TrxPatientVisit.VisitSerialNumber.Int64, visit.TrxPatientVisit.VisitSerialNumber.Valid),
 			IDMstJourneyBoard:           visit.TrxPatientVisit.IDMstJourneyBoard,
 			ShortIDMstJourneyPoint:      visit.MstJourneyPoint.ShortID,
 			IDMstServicePoint:           visit.TrxPatientVisit.IDMstServicePoint,
@@ -452,8 +497,9 @@ func (u *VisitUC) UpdatePatientVisit(ctx context.Context, req model.UpdatePatien
 		if err = u.rejectIfCompensationLocked(ctx, userDetail.InstitutionID, req.ID); err != nil {
 			return
 		}
-		// rooms only change on column moves
+		// rooms and boards only change on column moves
 		req.IDMstServicePoint = null.Int64{}
+		req.IDMstJourneyBoard = null.Int64{}
 		_, err = u.PatientDB.UpdatePatientVisit(ctx, req)
 		if err != nil {
 			return errors.Wrap(err, WrapMsgUpdatePatientVisit)
@@ -478,6 +524,17 @@ func (u *VisitUC) UpdatePatientVisit(ctx context.Context, req model.UpdatePatien
 		return commonerr.Set404()
 	}
 
+	journeyBoard, err := u.JourneyDB.GetJourneyBoardByJourneyPoint(ctx, *journeyPoint)
+	if err != nil {
+		if errors.Is(err, constant.ErrorRowNotFound) {
+			return commonerr.Set404()
+		}
+		return errors.Wrap(err, WrapMsgUpdatePatientVisit)
+	}
+	if err = rejectIfBoardHidden(userDetail, journeyBoard); err != nil {
+		return err
+	}
+
 	session, err := u.Transaction.Begin(ctx)
 	if err != nil {
 		return errors.Wrap(err, WrapMsgUpdatePatientVisit)
@@ -497,6 +554,7 @@ func (u *VisitUC) UpdatePatientVisit(ctx context.Context, req model.UpdatePatien
 		return err
 	}
 	req.IDMstJourneyPoint = null.Int64From(journeyPoint.ID)
+	req.IDMstJourneyBoard = null.Int64From(journeyBoard.ID)
 	req.IDMstServicePoint = null.Int64From(roomID)
 
 	// Every move inserts a step row (BE-7), including a return to an earlier stage and room.
@@ -547,6 +605,19 @@ func (u *VisitUC) ValidatePatientVisitExist(ctx context.Context, req ValidatePat
 	}
 
 	return
+}
+
+// rejectIfBoardHidden returns the unknown-column 404 when a caller who is not an
+// administrator targets a hidden board.
+func rejectIfBoardHidden(userDetail model.UserJWTPayload, board model.MstJourneyBoard) error {
+	if !board.HiddenAt.Valid {
+		return nil
+	}
+	userDetail.EnsureAuthSets()
+	if userDetail.RolesIDSet[roleconst.Administrator] {
+		return nil
+	}
+	return commonerr.Set404()
 }
 
 // RejectIfLocked returns 403 when compensation_locked_at is set.

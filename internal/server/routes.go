@@ -55,6 +55,7 @@ func RegisterRoutes(m *module) http.Handler {
 				visit.Get("/", m.httpHandler.PatientHandler.ListPatientVisits)
 				visit.Get("/detailed", m.httpHandler.PatientHandler.ListPatientVisitsDetailed)
 				visit.Patch("/archive", m.httpHandler.PatientHandler.ArchivePatientVisit)
+				visit.Get("/serial/{serial}", m.httpHandler.PatientHandler.GetPatientVisitBySerial)
 				visit.Route("/{id}", func(visit chi.Router) {
 					visit.Patch("/", m.httpHandler.PatientHandler.UpdatePatientVisit)
 					visit.Get("/", m.httpHandler.PatientHandler.GetPatientVisits)

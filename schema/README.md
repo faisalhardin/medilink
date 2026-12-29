@@ -56,6 +56,10 @@ atlas version
    make migrate-apply
    ```
 
+`make migrate-diff` cannot generate a nullable column with a `nextval` default (it fails with `NOT NULL constraint is required for bigserial column`). Write that SQL by hand in `schema/migrations/`, including the `CREATE SEQUENCE`, keep `schema.sql` matching, and run `make migrate-hash`.
+
+Write the default as `nextval('<sequence>'::text::regclass)`, as `mdl_mst_journey_board.board_serial` does. Without the `::text` cast, `make migrate-diff` and `make migrate-lint` fail for every later change. With it, `migrate-diff` accepts the column but leaves out the sequence.
+
 Do **not** rewrite migration files that are already recorded in `atlas.sum` and applied to shared environments. Add a new version instead.
 
 ## Local environments
@@ -128,6 +132,20 @@ Steps:
 6. Confirm: `make migrate-status ATLAS_ENV=prod`
 
 Before `20260908120000`, if `doctor_id`/`nurse_id` are still varchar, fix invalid UUID strings (see comments in that migration).
+
+## Re-running the visit serial backfill
+
+Apply migrations `20261227120000` and `20261227130000` before deploying the application version that assigns visit serials. Without the first, creating and reading visits fails. The application also reads `hidden_at` from that migration, so listing boards fails without it.
+
+`20261227130000_backfill_visit_serial_numbers.sql` numbers the visits that exist when it runs. Visits created after that, but before the application assigns serials itself, stay unnumbered. Once that application code is live, run the file once more:
+
+```bash
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f schema/migrations/20261227130000_backfill_visit_serial_numbers.sql
+```
+
+- Use `psql`: Atlas does not re-run a version it has recorded. Do not edit Atlas's history to force it.
+- It prints how many visits and counter rows it wrote. Assigned numbers never change, and a run with nothing new reports 0 for both.
+- Visit writes wait while it runs. Plain reads do not.
 
 ## Optional: polish `schema.sql` from a live DB
 
