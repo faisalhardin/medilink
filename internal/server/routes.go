@@ -29,9 +29,12 @@ func RegisterRoutes(m *module) http.Handler {
 					product.Get("/", m.httpHandler.InstitutionHandler.FindInstitutionProducts)
 					product.With(m.middlewareModule.RequirePermission(permconst.ProductStatistics)).
 						Get("/statistics", m.httpHandler.InstitutionHandler.GetProductStatistics)
-					product.Post("/", m.httpHandler.InstitutionHandler.InsertInstitutionProduct)
-					product.Patch("/", m.httpHandler.InstitutionHandler.UpdateInstitutionProduct)
-					product.Post("/resupply", m.httpHandler.InstitutionHandler.UpdateInstitutionProductStock)
+					product.With(m.middlewareModule.RequirePermission(permconst.ProductCreate)).
+						Post("/", m.httpHandler.InstitutionHandler.InsertInstitutionProduct)
+					product.With(m.middlewareModule.RequirePermission(permconst.ProductUpdate)).
+						Patch("/", m.httpHandler.InstitutionHandler.UpdateInstitutionProduct)
+					product.With(m.middlewareModule.RequirePermission(permconst.ProductUpdate)).
+						Post("/resupply", m.httpHandler.InstitutionHandler.UpdateInstitutionProductStock)
 				})
 			})
 			authed.Route("/patient", func(patient chi.Router) {

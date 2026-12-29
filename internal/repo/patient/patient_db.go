@@ -573,10 +573,15 @@ func (c *Conn) UpdateTrxVisitProduct(ctx context.Context, request *model.TrxVisi
 		session = c.DB.MasterDB.Context(ctx)
 	}
 
+	// Explicitly specify columns to ensure nil/zero values are written to the database.
+	// Without .Cols(), XORM skips nil pointers and zero values, leaving old values in Postgres.
+	// .Nullable("adjusted_price") ensures nil pointer writes SQL NULL.
 	_, err = session.
 		Table(model.TrxVisitProductTableName).
 		ID(request.ID).
 		Where("id_mst_institution = ?", request.IDMstInstitution).
+		Cols("quantity", "discount_rate", "discount_price", "total_price", "adjusted_price").
+		Nullable("adjusted_price").
 		Update(request)
 	if err != nil {
 		err = errors.Wrap(err, WrapMsgUpdateTrxVisitProduct)
@@ -616,7 +621,13 @@ func (c *Conn) DeleteTrxVisitProduct(ctx context.Context, request *model.TrxVisi
 }
 
 func (c *Conn) GetTrxVisitProduct(ctx context.Context, params model.GetVisitProductRequest) (trxVisitProduct []model.TrxVisitProduct, err error) {
-	session := c.DB.SlaveDB.Table(model.TrxVisitProductTableName)
+	// Inside a transaction, read through it so the lines match the locked visit.
+	var session *xorm.Session
+	if s := xormlib.GetDBSession(ctx); s != nil {
+		session = s.Table(model.TrxVisitProductTableName)
+	} else {
+		session = c.DB.SlaveDB.Table(model.TrxVisitProductTableName)
+	}
 
 	if params.VisitID > 0 {
 		session.Where("mtvp.id_trx_patient_visit = ?", params.VisitID)

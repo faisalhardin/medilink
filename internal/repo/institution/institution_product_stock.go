@@ -2,7 +2,6 @@ package institution
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/faisalhardin/medilink/internal/entity/constant/database"
 	"github.com/faisalhardin/medilink/internal/entity/model"
@@ -73,7 +72,7 @@ func (c *Conn) FindTrxInstitutionProductJoinStockByParams(ctx context.Context, r
 	}
 
 	if len(request.Name) > 0 {
-		session.Where(fmt.Sprintf("mtip.name ilike '%%%s%%'", request.Name))
+		session.Where("mtip.name ILIKE ?", "%"+request.Name+"%")
 	}
 	if request.IsItem {
 		session.Where("mtip.is_item = ?", request.IsItem)
@@ -169,7 +168,11 @@ func (c *Conn) UpdateDtlInstitutionProduct(ctx context.Context, request *model.D
 }
 
 func (c *Conn) RestockDtlInstitutionProductStock(ctx context.Context, request *model.DtlInstitutionProductStock) (err error) {
-	session := c.DB.MasterDB.Table(DtlInstitutionProductStock)
+	session := xorm.GetDBSession(ctx)
+	if session == nil {
+		session = c.DB.MasterDB.Context(ctx)
+	}
+	session = session.Table(DtlInstitutionProductStock)
 
 	if request.ID == 0 && request.IDTrxInstitutionProduct == 0 {
 		err = errors.New("invalid parameter: id or id_trx_institution_product must be defined")
@@ -195,4 +198,82 @@ func (c *Conn) RestockDtlInstitutionProductStock(ctx context.Context, request *m
 	}
 
 	return
+}
+
+// AtomicRestockProduct performs an atomic stock update using relative delta.
+// Delta can be positive (resupply) or negative (reduction).
+// Returns an error if the resulting stock would be negative.
+func (c *Conn) AtomicRestockProduct(ctx context.Context, productID int64, delta int64) error {
+	if productID == 0 {
+		return errors.Wrap(errors.New("invalid parameter: productID must be defined"), WrapMsgUpdateDtlInstitutionProductStock)
+	}
+
+	session := xorm.GetDBSession(ctx)
+	if session == nil {
+		session = c.DB.MasterDB.Context(ctx)
+	}
+
+	// Use atomic update with check to prevent negative stock
+	const sqlText = `
+		UPDATE mdl_dtl_institution_product_stock
+		SET quantity = quantity + ?, update_time = NOW()
+		WHERE id_trx_institution_product = ?
+		  AND delete_time IS NULL
+		  AND quantity + ? >= 0
+		RETURNING id
+	`
+
+	res, err := session.SQL(sqlText, delta, productID, delta).QueryInterface()
+	if err != nil {
+		return errors.Wrap(err, WrapMsgUpdateDtlInstitutionProductStock)
+	}
+
+	if len(res) == 0 {
+		return commonerr.SetNewBadRequest("stock issue", "Operation would result in negative stock or product not found")
+	}
+
+	return nil
+}
+
+// AtomicReduceProductStock performs an atomic stock reduction.
+// For items (is_item = true), it verifies stock won't go negative.
+// For treatments (is_item = false), no stock update is performed.
+func (c *Conn) AtomicReduceProductStock(ctx context.Context, productID int64, quantity int64, isItem bool) error {
+	if !isItem {
+		return nil // Treatments don't consume stock
+	}
+
+	if productID == 0 {
+		return errors.Wrap(errors.New("invalid parameter: productID must be defined"), WrapMsgUpdateDtlInstitutionProductStock)
+	}
+
+	if quantity <= 0 {
+		return errors.Wrap(errors.New("invalid parameter: quantity must be positive"), WrapMsgUpdateDtlInstitutionProductStock)
+	}
+
+	session := xorm.GetDBSession(ctx)
+	if session == nil {
+		session = c.DB.MasterDB.Context(ctx)
+	}
+
+	// Use atomic update with check to prevent negative stock
+	const sqlText = `
+		UPDATE mdl_dtl_institution_product_stock
+		SET quantity = quantity - ?, update_time = NOW()
+		WHERE id_trx_institution_product = ?
+		  AND delete_time IS NULL
+		  AND quantity >= ?
+		RETURNING id
+	`
+
+	res, err := session.SQL(sqlText, quantity, productID, quantity).QueryInterface()
+	if err != nil {
+		return errors.Wrap(err, WrapMsgUpdateDtlInstitutionProductStock)
+	}
+
+	if len(res) == 0 {
+		return commonerr.SetNewBadRequest("stock issue", "Insufficient stock or product not found")
+	}
+
+	return nil
 }
