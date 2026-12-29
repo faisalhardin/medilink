@@ -1,9 +1,12 @@
 package model
 
 import (
+	"database/sql"
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/volatiletech/null/v8"
 )
 
 func TestTrxVisitProduct_AdjustedPrice_JSONMarshal_Nil(t *testing.T) {
@@ -14,7 +17,7 @@ func TestTrxVisitProduct_AdjustedPrice_JSONMarshal_Nil(t *testing.T) {
 		Quantity:                2,
 		Price:                   50.0,
 		TotalPrice:              100.0,
-		AdjustedPrice:           nil, // NULL
+		AdjustedPrice:           sql.NullFloat64{}, // NULL
 	}
 
 	data, err := json.Marshal(product)
@@ -44,7 +47,7 @@ func TestTrxVisitProduct_AdjustedPrice_JSONMarshal_NonNil(t *testing.T) {
 		Quantity:                2,
 		Price:                   50.0,
 		TotalPrice:              100.0,
-		AdjustedPrice:           &price,
+		AdjustedPrice:           sql.NullFloat64{Float64: price, Valid: true},
 	}
 
 	data, err := json.Marshal(product)
@@ -74,7 +77,7 @@ func TestTrxVisitProduct_AdjustedPrice_JSONMarshal_Zero(t *testing.T) {
 		Quantity:                2,
 		Price:                   50.0,
 		TotalPrice:              100.0,
-		AdjustedPrice:           &zero,
+		AdjustedPrice:           sql.NullFloat64{Float64: zero, Valid: true},
 	}
 
 	data, err := json.Marshal(product)
@@ -95,52 +98,38 @@ func TestTrxVisitProduct_AdjustedPrice_JSONMarshal_Zero(t *testing.T) {
 	}
 }
 
-func TestTrxVisitProduct_JSONRoundTrip(t *testing.T) {
+func TestTrxVisitProduct_AdjustedPrice_WireValue(t *testing.T) {
 	tests := []struct {
 		name string
-		adj  *float64
+		adj  sql.NullFloat64
+		want null.Float64
 	}{
-		{"nil", nil},
-		{"non-zero", ptr(99.99)},
-		{"zero", ptr(0.0)},
+		{"nil", sql.NullFloat64{}, null.Float64{}},
+		{"non-zero", sql.NullFloat64{Float64: 99.99, Valid: true}, null.Float64From(99.99)},
+		{"zero", sql.NullFloat64{Float64: 0, Valid: true}, null.Float64From(0)},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			original := TrxVisitProduct{
-				ID:            1,
-				Name:          "Test",
-				Price:         100.0,
-				TotalPrice:    100.0,
-				AdjustedPrice: tc.adj,
-			}
-
-			data, err := json.Marshal(original)
+			data, err := json.Marshal(TrxVisitProduct{ID: 1, Name: "Test", AdjustedPrice: tc.adj})
 			if err != nil {
 				t.Fatalf("marshal error: %v", err)
 			}
 
-			var decoded TrxVisitProduct
+			var decoded struct {
+				ID            int64        `json:"id"`
+				Name          string       `json:"name"`
+				AdjustedPrice null.Float64 `json:"adjusted_price"`
+			}
 			if err := json.Unmarshal(data, &decoded); err != nil {
 				t.Fatalf("unmarshal error: %v", err)
 			}
-
-			if tc.adj == nil {
-				if decoded.AdjustedPrice != nil {
-					t.Fatalf("expected nil, got %v", *decoded.AdjustedPrice)
-				}
-			} else {
-				if decoded.AdjustedPrice == nil {
-					t.Fatal("expected non-nil, got nil")
-				}
-				if *decoded.AdjustedPrice != *tc.adj {
-					t.Fatalf("expected %v, got %v", *tc.adj, *decoded.AdjustedPrice)
-				}
+			if decoded.ID != 1 || decoded.Name != "Test" {
+				t.Fatalf("other fields lost: %s", data)
+			}
+			if decoded.AdjustedPrice != tc.want {
+				t.Fatalf("expected %v, got %v", tc.want, decoded.AdjustedPrice)
 			}
 		})
 	}
-}
-
-func ptr(f float64) *float64 {
-	return &f
 }

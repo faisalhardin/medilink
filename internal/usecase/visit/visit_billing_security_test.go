@@ -2,6 +2,7 @@ package visit
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"testing"
 
@@ -9,6 +10,7 @@ import (
 	institutionrepo "github.com/faisalhardin/medilink/internal/entity/repo/institution"
 	patientrepo "github.com/faisalhardin/medilink/internal/entity/repo/patient"
 	"github.com/faisalhardin/medilink/internal/library/common/commonerr"
+	"github.com/volatiletech/null/v8"
 )
 
 func TestValidateDiscountBounds_ValidDiscounts(t *testing.T) {
@@ -109,20 +111,16 @@ func TestValidateDiscountBounds_EdgeCases(t *testing.T) {
 	}
 }
 
-func TestToNullableFloat64_Zero(t *testing.T) {
-	result := toNullableFloat64(0)
-	if result != nil {
-		t.Fatal("expected nil for zero value")
+func TestToNullableFloat64_ExplicitZeroIsKept(t *testing.T) {
+	result := toNullableFloat64(null.Float64From(0))
+	if !result.Valid || result.Float64 != 0 {
+		t.Fatalf("expected a stored 0, got %+v", result)
 	}
 }
 
-func TestToNullableFloat64_NonZero(t *testing.T) {
-	result := toNullableFloat64(100.50)
-	if result == nil {
-		t.Fatal("expected non-nil for non-zero value")
-	}
-	if *result != 100.50 {
-		t.Fatalf("expected 100.50, got %f", *result)
+func TestToNullableFloat64_OmittedIsNull(t *testing.T) {
+	if result := toNullableFloat64(null.Float64{}); result.Valid {
+		t.Fatalf("expected NULL, got %+v", result)
 	}
 }
 
@@ -165,34 +163,6 @@ func TestCalculateTotalPriceWithDiscount_DecimalPrecision(t *testing.T) {
 	if diff < -0.01 || diff > 0.01 {
 		t.Fatalf("expected ~%f, got %f", expected, total)
 	}
-}
-
-func TestNullableFloat64_AdjustedPriceHandling(t *testing.T) {
-	tests := []struct {
-		name     string
-		adj      *float64
-		expected float64
-	}{
-		{"non-nil non-zero", ptr(150.0), 150.0},
-		{"non-nil zero", ptr(0.0), 0.0},
-		{"nil", nil, 0},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			var result float64
-			if tc.adj != nil {
-				result = *tc.adj
-			}
-			if result != tc.expected {
-				t.Fatalf("expected %f, got %f", tc.expected, result)
-			}
-		})
-	}
-}
-
-func ptr(f float64) *float64 {
-	return &f
 }
 
 // voidOrderTestInstitution tracks restock calls
@@ -356,10 +326,10 @@ func TestUpdateTrxVisitProduct_ClearsNilAdjustedPriceAndZeroDiscounts(t *testing
 		IDMstInstitution: 42,
 		Quantity:         5,
 		Price:            100.0,
-		DiscountRate:     0,     // clearing discount rate
-		DiscountPrice:    0,     // clearing discount price
-		TotalPrice:       500.0, // 5 * 100
-		AdjustedPrice:    nil,   // clearing adjusted price
+		DiscountRate:     0,                 // clearing discount rate
+		DiscountPrice:    0,                 // clearing discount price
+		TotalPrice:       500.0,             // 5 * 100
+		AdjustedPrice:    sql.NullFloat64{}, // clearing adjusted price
 	}
 
 	err := db.UpsertTrxVisitProduct(context.Background(), product)
@@ -372,7 +342,7 @@ func TestUpdateTrxVisitProduct_ClearsNilAdjustedPriceAndZeroDiscounts(t *testing
 	}
 
 	// Verify nil AdjustedPrice is passed through (not skipped)
-	if db.lastUpdatedProduct.AdjustedPrice != nil {
+	if db.lastUpdatedProduct.AdjustedPrice.Valid {
 		t.Fatal("expected AdjustedPrice to be nil (SQL NULL)")
 	}
 

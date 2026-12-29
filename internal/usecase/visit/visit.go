@@ -27,14 +27,24 @@ import (
 	"golang.org/x/sync/errgroup"
 )
 
-// toNullableFloat64 converts a float64 to *float64, treating 0 as nil
-// to preserve proper commission calculation semantics where adjusted_price = NULL
-// means "use total_price" via COALESCE(adjusted_price, total_price).
-func toNullableFloat64(v float64) *float64 {
-	if v == 0 {
-		return nil
+// toNullableFloat64 maps the request value to the nullable column. An omitted or
+// null adjusted_price is stored as NULL, which commission queries read as
+// "use total_price". An explicit 0 is stored as 0 (free or waived).
+func toNullableFloat64(v null.Float64) sql.NullFloat64 {
+	return sql.NullFloat64{Float64: v.Float64, Valid: v.Valid}
+}
+
+// lockVisitRow locks the clinic-scoped visit for the current transaction, so
+// concurrent product and archive writes on one visit run one at a time.
+func (u *VisitUC) lockVisitRow(ctx context.Context, institutionID, visitID int64) error {
+	err := u.PatientDB.LockVisitRow(ctx, institutionID, visitID)
+	if errors.Is(err, constant.ErrorNoAffectedRow) {
+		return commonerr.Set404()
 	}
-	return &v
+	if err != nil {
+		return errors.Wrap(err, WrapErrMsgPrefix+"lockVisitRow")
+	}
+	return nil
 }
 
 // validateDiscountBounds checks that discount values are within valid ranges.
@@ -951,6 +961,8 @@ func (u *VisitUC) InsertVisitProduct(ctx context.Context, req model.InsertTrxVis
 		mapRequestedProductIDToTrxInstitutionProducts[requestProduct.IDTrxInstitutionProduct] = requestProduct
 	}
 
+	requestedTrxInstitutionProducts.Limit = len(requestedTrxInstitutionProducts.IDs)
+
 	// === PRODUCT VALIDATION SECTION ===
 	// Fetch product details with current stock information from the database
 	productItems, err := u.InstitutionRepo.FindTrxInstitutionProductJoinStockByParams(
@@ -983,6 +995,14 @@ func (u *VisitUC) InsertVisitProduct(ctx context.Context, req model.InsertTrxVis
 	defer u.Transaction.Finish(session, &err)
 	ctx = xorm.SetDBSession(ctx, session)
 
+	visitID := dtlPatientVisit[0].IDTrxPatientVisit
+	if err = u.lockVisitRow(ctx, userDetail.InstitutionID, visitID); err != nil {
+		return
+	}
+	if err = u.rejectIfCompensationLocked(ctx, userDetail.InstitutionID, visitID); err != nil {
+		return
+	}
+
 	// Process each product item in the request
 	for _, productItem := range productItems {
 
@@ -1007,7 +1027,11 @@ func (u *VisitUC) InsertVisitProduct(ctx context.Context, req model.InsertTrxVis
 
 		// Validate adjusted price doesn't exceed calculated total
 		requestedAdjustedPrice := mapRequestedProductIDToTrxInstitutionProducts[productItem.ID].AdjustedPrice
-		if requestedAdjustedPrice > sumPrice {
+		if requestedAdjustedPrice.Valid && requestedAdjustedPrice.Float64 < 0 {
+			err = commonerr.SetNewBadRequest("invalid price", "adjusted price cannot be negative")
+			return
+		}
+		if requestedAdjustedPrice.Valid && requestedAdjustedPrice.Float64 > sumPrice {
 			err = commonerr.SetNewBadRequest("invalid price", fmt.Sprintf("adjusted price must not exceed total price %v", sumPrice))
 			return
 		}
@@ -1082,6 +1106,15 @@ func (u *VisitUC) UpsertVisitProduct(ctx context.Context, req model.UpsertTrxVis
 	defer u.Transaction.Finish(session, &err)
 	ctx = xorm.SetDBSession(ctx, session)
 
+	// Lock before reading the lines: stock moves by the difference between the
+	// stored and requested quantity, so two saves must not read the same lines.
+	if err = u.lockVisitRow(ctx, userDetail.InstitutionID, req.IDTrxPatientVisit); err != nil {
+		return
+	}
+	if err = u.rejectIfCompensationLocked(ctx, userDetail.InstitutionID, req.IDTrxPatientVisit); err != nil {
+		return
+	}
+
 	// START: fetch existing product (must come first to get IDs for institution product lookup)
 	mappedProductVisit, err := u.getMappedOrderedProduct(ctx, model.TrxVisitProduct{
 		ID:               req.IDTrxPatientVisit,
@@ -1114,6 +1147,10 @@ func (u *VisitUC) UpsertVisitProduct(ctx context.Context, req model.UpsertTrxVis
 		orderedProduct, found := mappedProductVisit[requestedProduct.IDTrxInstitutionProduct]
 		// if not exist then buy anew
 		if !found {
+			// A repeated removal finds no line left; do not insert an empty one.
+			if requestedProduct.Quantity == 0 {
+				continue
+			}
 			err = u.orderProduct(ctx, model.TrxVisitProduct{
 				IDTrxInstitutionProduct: requestedProduct.IDTrxInstitutionProduct,
 				IDMstInstitution:        userDetail.InstitutionID,
@@ -1124,7 +1161,7 @@ func (u *VisitUC) UpsertVisitProduct(ctx context.Context, req model.UpsertTrxVis
 				Price:                   productStock.Price,
 				DiscountRate:            requestedProduct.DiscountRate,
 				DiscountPrice:           requestedProduct.DiscountPrice,
-				TotalPrice:              float64(requestedProduct.TotalPrice),
+				TotalPrice:              requestedProduct.TotalPrice,
 				AdjustedPrice:           toNullableFloat64(requestedProduct.AdjustedPrice),
 			},
 				productStock,
@@ -1137,13 +1174,9 @@ func (u *VisitUC) UpsertVisitProduct(ctx context.Context, req model.UpsertTrxVis
 
 		// Check if quantity changed OR pricing/discount fields changed
 		quantityChanged := requestedProduct.Quantity != orderedProduct.Quantity
-		existingAdjustedPrice := float64(0)
-		if orderedProduct.AdjustedPrice != nil {
-			existingAdjustedPrice = *orderedProduct.AdjustedPrice
-		}
 		pricingChanged := requestedProduct.DiscountRate != orderedProduct.DiscountRate ||
 			requestedProduct.DiscountPrice != orderedProduct.DiscountPrice ||
-			requestedProduct.AdjustedPrice != existingAdjustedPrice
+			toNullableFloat64(requestedProduct.AdjustedPrice) != orderedProduct.AdjustedPrice
 
 		if quantityChanged || pricingChanged {
 			err = u.orderProduct(
@@ -1199,9 +1232,21 @@ func (u *VisitUC) orderProduct(ctx context.Context,
 	productStock model.GetInstitutionProductResponse,
 	productRequest model.PurchasedProduct) (err error) {
 
-	// Validate discount bounds before any stock changes
-	if err = validateDiscountBounds(productStock.Price, productRequest.Quantity, productRequest.DiscountRate, productRequest.DiscountPrice); err != nil {
+	// A removal carries the old discounts and price, which mean nothing at quantity 0.
+	if productRequest.Quantity == 0 {
+		productRequest.DiscountRate = 0
+		productRequest.DiscountPrice = 0
+		productRequest.AdjustedPrice = null.Float64{}
+	}
+
+	// existingProduct.Price is the price the line was sold at (the current catalog
+	// price for a new line), so editing a line never re-prices it.
+	// Validate before any stock changes.
+	if err = validateDiscountBounds(existingProduct.Price, productRequest.Quantity, productRequest.DiscountRate, productRequest.DiscountPrice); err != nil {
 		return err
+	}
+	if productRequest.AdjustedPrice.Valid && productRequest.AdjustedPrice.Float64 < 0 {
+		return commonerr.SetNewBadRequest("invalid price", "adjusted price cannot be negative")
 	}
 
 	// quantityDifference: positive means returning stock, negative means consuming stock
@@ -1225,7 +1270,7 @@ func (u *VisitUC) orderProduct(ctx context.Context,
 
 	// Calculate total_price with discounts applied consistently
 	existingProduct.TotalPrice = calculateTotalPriceWithDiscount(
-		productStock.Price,
+		existingProduct.Price,
 		existingProduct.Quantity,
 		existingProduct.DiscountRate,
 		existingProduct.DiscountPrice,
@@ -1272,6 +1317,8 @@ func (u *VisitUC) getMappedInstitutionProducts(
 		}
 	}
 
+	// The query defaults to 30 rows; every ID must come back.
+	requestedTrxInstitutionProducts.Limit = len(requestedTrxInstitutionProducts.IDs)
 	productItems, err := u.InstitutionRepo.FindTrxInstitutionProductJoinStockByParams(
 		ctx, requestedTrxInstitutionProducts,
 	)
@@ -1399,8 +1446,8 @@ func (u *VisitUC) ArchivePatientVisit(ctx context.Context, req model.ArchivePati
 	// Lock the visit row inside transaction to prevent double-archive/double-restock.
 	// LockVisitRow uses SELECT FOR UPDATE scoped to id, id_mst_institution, and delete_time IS NULL.
 	// Returns error if visit is missing or already soft-deleted, preventing double-restock.
-	if err = u.PatientDB.LockVisitRow(ctx, userDetail.InstitutionID, req.ID); err != nil {
-		return commonerr.Set404()
+	if err = u.lockVisitRow(ctx, userDetail.InstitutionID, req.ID); err != nil {
+		return
 	}
 
 	// Check compensation lock INSIDE the transaction after acquiring row lock

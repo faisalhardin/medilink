@@ -133,19 +133,14 @@ func (uc *InstitutionUC) UpdateInstitutionProductStock(ctx context.Context, requ
 		return
 	}
 
-	// Verify ALL requested products were found (cross-clinic ownership check)
-	if len(productStocks) != len(request.Products) {
-		err = commonerr.SetNewBadRequest("product invalid", "One or more products are invalid or do not belong to this institution")
-		return
-	}
-
 	// Build a map for quick lookup of current product ownership
 	productStockMap := make(map[int64]model.TrxInstitutionProduct, len(productStocks))
 	for _, ps := range productStocks {
 		productStockMap[ps.ID] = ps
 	}
 
-	// Verify all requested product IDs are accounted for
+	// Verify all requested product IDs belong to this institution. The same ID may
+	// appear twice, so compare by ID rather than by count.
 	for _, reqProduct := range request.Products {
 		if _, found := productStockMap[reqProduct.IDTrxInstitutionProduct]; !found {
 			err = commonerr.SetNewBadRequest("product invalid", "One or more products are invalid or do not belong to this institution")

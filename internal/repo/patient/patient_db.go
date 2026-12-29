@@ -621,7 +621,13 @@ func (c *Conn) DeleteTrxVisitProduct(ctx context.Context, request *model.TrxVisi
 }
 
 func (c *Conn) GetTrxVisitProduct(ctx context.Context, params model.GetVisitProductRequest) (trxVisitProduct []model.TrxVisitProduct, err error) {
-	session := c.DB.SlaveDB.Table(model.TrxVisitProductTableName)
+	// Inside a transaction, read through it so the lines match the locked visit.
+	var session *xorm.Session
+	if s := xormlib.GetDBSession(ctx); s != nil {
+		session = s.Table(model.TrxVisitProductTableName)
+	} else {
+		session = c.DB.SlaveDB.Table(model.TrxVisitProductTableName)
+	}
 
 	if params.VisitID > 0 {
 		session.Where("mtvp.id_trx_patient_visit = ?", params.VisitID)
