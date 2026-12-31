@@ -57,7 +57,7 @@ export PATH="$HOME/.local/bin:$PATH"
 
 make docker-run                       # local Postgres
 make migrate-status
-make migrate-apply                    # empty local DB: baseline + follow-ups
+make migrate-apply                    # empty local DB: baseline + follow-ups, up to a held version
 
 # Change schema going forward:
 #   1. edit schema/schema.sql
@@ -75,7 +75,9 @@ BASELINE=20260901120000 ./run-migrations-simple.sh
 ./run-migrations-simple.sh
 ```
 
-Never run `atlas schema apply` against prod — only `atlas migrate apply`.
+Both `make migrate-apply` and the script stop before a held version until it is released. See [the visit serial contract release](schema/README.md#releasing-the-visit-serial-contract-migration).
+
+Never run `atlas schema apply` against prod — only `make migrate-apply` or the script, because `atlas migrate apply` bypasses the hold.
 
 live reload the application
 
