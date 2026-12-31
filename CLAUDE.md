@@ -32,7 +32,7 @@ Medianne is a Go 1.19 digital health record / healthcare API (patients, visits, 
 ### Schema / Atlas
 * Desired DDL: `schema/schema.sql`. Versioned SQL: `schema/migrations/` (+ `atlas.sum`). Historical dated files: `schema/archive/medianne/` (frozen).
 * Change DDL in `schema.sql` → `make migrate-diff NAME=…` → review → `make migrate-hash` if needed → `make migrate-apply`. Never rewrite files already hashed in `atlas.sum`.
-* Never run `atlas schema apply` against prod — only `atlas migrate apply`. Operator steps: `schema/README.md`.
+* Never run `atlas schema apply` against prod — only `make migrate-apply`. Operator steps: `schema/README.md`.
 * `make migrate-apply` stops before the held version (`HELD_MIGRATION` in `Makefile`) until `RELEASE_HELD=<version>` is set. Running `atlas migrate apply` directly bypasses the hold, so do not do that in prod.
 
 ---
