@@ -3,6 +3,8 @@
 ATLAS_VERSION ?= v0.35.0
 ATLAS ?= atlas
 ATLAS_ENV ?= local
+# `make migrate-apply` stops before this version until RELEASE_HELD names it (see schema/README.md)
+HELD_MIGRATION := 20261231120000
 
 # Build the application
 all: build
@@ -86,12 +88,27 @@ migrate-diff:
 	@$(ATLAS) migrate diff $(NAME) --env $(ATLAS_ENV)
 
 # Apply pending migrations (ATLAS_ENV=local|prod). Optional: BASELINE=20260901120000
+# While HELD_MIGRATION is pending, applies only the versions before it, unless
+# RELEASE_HELD=<that version> is set. The baseline and versions before it are not counted.
 migrate-apply:
-	@if [ -n "$(BASELINE)" ]; then \
-		$(ATLAS) migrate apply --env $(ATLAS_ENV) --baseline "$(BASELINE)"; \
-	else \
-		$(ATLAS) migrate apply --env $(ATLAS_ENV); \
-	fi
+	@if [ -n "$(RELEASE_HELD)" ] && [ "$(RELEASE_HELD)" != "$(HELD_MIGRATION)" ]; then \
+		echo "RELEASE_HELD=$(RELEASE_HELD) is not the held version $(HELD_MIGRATION). Nothing applied." >&2; \
+		exit 1; \
+	fi; \
+	set -- --env "$(ATLAS_ENV)"; \
+	if [ -n "$(BASELINE)" ]; then set -- "$$@" --baseline "$(BASELINE)"; fi; \
+	if [ -n "$(RELEASE_HELD)" ]; then exec $(ATLAS) migrate apply "$$@"; fi; \
+	pending=$$($(ATLAS) migrate status --env "$(ATLAS_ENV)" --format '{{ range .Pending }}{{ .Version }}{{ "\n" }}{{ end }}') || exit 1; \
+	held=; count=0; \
+	for version in $$pending; do \
+		if [ "$$version" = "$(HELD_MIGRATION)" ]; then held=1; fi; \
+		if [ -z "$$held" ]; then count=$$((count + 1)); fi; \
+		if [ "$$version" = "$(BASELINE)" ]; then count=0; fi; \
+	done; \
+	if [ -z "$$held" ]; then exec $(ATLAS) migrate apply "$$@"; fi; \
+	if [ "$$count" -gt 0 ]; then $(ATLAS) migrate apply "$$@" "$$count" || exit 1; fi; \
+	echo "Migration $(HELD_MIGRATION) is held and was not applied. Read schema/README.md, then release it with:"; \
+	echo "  make migrate-apply ATLAS_ENV=$(ATLAS_ENV)$(if $(BASELINE), BASELINE=$(BASELINE)) RELEASE_HELD=$(HELD_MIGRATION)"
 
 migrate-status:
 	@$(ATLAS) migrate status --env $(ATLAS_ENV)

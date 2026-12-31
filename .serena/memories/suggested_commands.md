@@ -16,6 +16,7 @@
 - Migrations (Atlas): `make install-atlas`, `make migrate-diff NAME=…`, `make migrate-hash`, `make migrate-status`, `make migrate-apply` — see `schema/README.md`
 - Local apply: `./scripts/migrate.sh` or `make migrate-apply`
 - Prod apply: Cloud SQL Proxy + `DATABASE_URL` + `./run-migrations-simple.sh` (first cutover: `BASELINE=20260901120000`)
+- Both applies stop before the held version (`HELD_MIGRATION` in `Makefile`) until `RELEASE_HELD=<version>` is set
 - Status: `./check_migrations.sh` → `atlas migrate status`
 - Cloud SQL: `./start-cloud-sql-proxy.sh`
 
