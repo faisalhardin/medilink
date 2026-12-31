@@ -1490,3 +1490,13 @@ CREATE UNIQUE INDEX ux_visit_serial_institution
 
 ALTER TABLE mdl_trx_patient_visit
     ADD COLUMN visit_serial_number int8 NULL;
+
+
+-- ---- 20261231120000_contract_visit_serial_numbers.sql ----
+
+ALTER TABLE mdl_trx_patient_visit
+    ALTER COLUMN visit_serial_number SET NOT NULL;
+
+-- Soft-deleted visits keep their number, so there is no WHERE clause.
+CREATE UNIQUE INDEX ux_patient_visit_institution_serial
+    ON mdl_trx_patient_visit (id_mst_institution, visit_serial_number);

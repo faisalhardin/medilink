@@ -2,6 +2,7 @@ package patient
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -60,7 +61,7 @@ func TestGetDtlPatientVisitServicePointName(t *testing.T) {
 	if _, err := eng.Table("mdl_mst_institution").Insert(&otherInst); err != nil {
 		t.Fatalf("insert other clinic: %v", err)
 	}
-	visit := model.TrxPatientVisit{IDMstPatient: 1, IDMstInstitution: inst.ID, IDMstJourneyBoard: 1, ProductCart: []byte("[]")}
+	visit := model.TrxPatientVisit{IDMstPatient: 1, IDMstInstitution: inst.ID, IDMstJourneyBoard: 1, ProductCart: []byte("[]"), VisitSerialNumber: sql.NullInt64{Int64: 1, Valid: true}}
 	if _, err := eng.Table(model.TrxPatientVisitTableName).Insert(&visit); err != nil {
 		t.Fatalf("insert visit: %v", err)
 	}
