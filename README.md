@@ -96,3 +96,24 @@ clean up binary from the last build
 ```bash
 make clean
 ```
+
+## Journey board public ids
+
+Each journey board has a `public_id`: its `board_serial` encoded with [Sqids](https://sqids.org) and a private alphabet.
+
+| Setting | File | Meaning |
+|---------|------|---------|
+| `journey_board.max_per_clinic` | `files/etc/medilink/medilink.<ENVIRONMENT>.yaml` | Maximum boards per clinic. Missing, zero or negative means 3. Not enforced yet. |
+| `data.journey_board.sqids_alphabet` | `files/etc/configuration/medilink.<ENVIRONMENT>.json` (secrets) | Private, shuffled set of unique ASCII letters and digits (at least 3; use all 62) |
+
+- **Set the alphabet before you deploy.** The API does not start without a valid one, so add it to the production secrets JSON before deploying this version. For local development, replace the placeholder from `medilink.development.json.example` in your own `medilink.development.json`.
+- **Never change an environment's alphabet, and keep it out of git.** This repository is public. Stored ids are not rewritten, so after a change they no longer decode.
+
+Boards without a `public_id`, including soft-deleted ones, are filled by a one-shot job. It is not in the Docker image. Run it from a source checkout, at the repo root, with the target environment's YAML and JSON files under `files/etc/` and the same alphabet as that environment's API:
+
+```bash
+# ENVIRONMENT selects medilink.<ENVIRONMENT>.yaml and .json; it defaults to development.
+ENVIRONMENT=production go run cmd/job/main.go encode-board-public-ids
+```
+
+The job never changes an existing `public_id`, so it is safe to run again. It logs how many boards it filled and how many still have none, and exits non-zero if a board failed or a live board is still missing its id.

@@ -10,6 +10,9 @@
     },
     "db_slave": {
       "dsn": ""
+    },
+    "journey_board": {
+      "sqids_alphabet": "REPLACE_WITH_YOUR_OWN_SHUFFLED_ALPHABET"
     }
   }
 }

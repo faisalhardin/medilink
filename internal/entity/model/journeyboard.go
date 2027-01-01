@@ -21,6 +21,18 @@ type MstJourneyBoard struct {
 	HiddenAt sql.NullTime `xorm:"<- 'hidden_at'" json:"-"`
 }
 
+// JourneyBoardSerial is a board's identity as the public_id job reads it, soft-deleted boards included.
+type JourneyBoardSerial struct {
+	ID          int64         `xorm:"'id'"`
+	BoardSerial sql.NullInt64 `xorm:"'board_serial'"`
+}
+
+// MissingPublicIDCount counts boards with a null public_id. Total includes soft-deleted boards.
+type MissingPublicIDCount struct {
+	Live  int64 `xorm:"'live'"`
+	Total int64 `xorm:"'total'"`
+}
+
 type GetJourneyBoardParams struct {
 	ID               []int64  `json:"id" schema:"id"`
 	Name             []string `json:"name" schema:"name"`

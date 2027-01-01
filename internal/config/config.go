@@ -19,6 +19,7 @@ type Config struct {
 	WebConfig          WebConfig          `yaml:"web_config"`
 	SatuSehatConfig    SatuSehatConfig    `yaml:"satusehat_config"`
 	IdempotencyConfig  IdempotencyConfig  `yaml:"idempotency_config"`
+	JourneyBoard       JourneyBoard       `yaml:"journey_board"`
 }
 
 type WebConfig struct {
@@ -62,6 +63,13 @@ type Vault struct {
 	JWTCredential JWTCredential    `json:"jwt_credential"`
 	Redis         RedisCredentials `json:"redis_credentials"`
 	SatuSehatAuth SatuSehatAuth    `json:"satusehat_auth"`
+
+	JourneyBoard JourneyBoardConfig `json:"journey_board"`
+}
+
+type JourneyBoardConfig struct {
+	// SqidsAlphabet is a secret: never log it. NewVault does not validate it; boardid.New does.
+	SqidsAlphabet string `json:"sqids_alphabet"`
 }
 
 type RedisCredentials struct {
@@ -114,10 +122,16 @@ type IdempotencyConfig struct {
 	PollMaxInMs  int `yaml:"poll_max_in_ms"`
 }
 
+type JourneyBoard struct {
+	MaxPerClinic int `yaml:"max_per_clinic"`
+}
+
 type SatuSehatAuth struct {
 	ClientID     string `json:"client_id"`     // Client ID from Kementerian Kesehatan
 	ClientSecret string `json:"client_secret"` // Client Secret from Kementerian Kesehatan
 }
+
+const defaultMaxBoardsPerClinic = 3
 
 func New(repoName string) (*Config, error) {
 	dir, _ := os.Getwd()
@@ -144,6 +158,10 @@ func New(repoName string) (*Config, error) {
 	err = yaml.NewDecoder(f).Decode(&cfg)
 	if err != nil {
 		return nil, err
+	}
+
+	if cfg.JourneyBoard.MaxPerClinic <= 0 {
+		cfg.JourneyBoard.MaxPerClinic = defaultMaxBoardsPerClinic
 	}
 	return &cfg, nil
 }
