@@ -25,6 +25,7 @@ func New(alphabet string) (*Encoder, error) {
 	if err := validateAlphabet(alphabet); err != nil {
 		return nil, errors.Wrap(err, alphabetErrPrefix)
 	}
+	// A nil Blocklist keeps the library's default profanity blocklist on; an empty slice would turn it off.
 	s, err := sqids.New(sqids.Options{Alphabet: alphabet, MinLength: minIDLength})
 	if err != nil {
 		return nil, errors.Wrap(err, alphabetErrPrefix)

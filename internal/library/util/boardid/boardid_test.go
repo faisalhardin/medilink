@@ -4,6 +4,8 @@ import (
 	"math"
 	"strings"
 	"testing"
+
+	"github.com/sqids/sqids-go"
 )
 
 // Throwaway test alphabets. Never use them in a real environment.
@@ -71,6 +73,34 @@ func TestEncode_RoundTrip(t *testing.T) {
 		check(serial)
 	}
 	check(math.MaxInt64)
+}
+
+func TestEncode_AvoidsBlockedWords(t *testing.T) {
+	e := newEncoder(t, testAlphabet)
+	unfiltered, err := sqids.New(sqids.Options{Alphabet: testAlphabet, MinLength: minIDLength, Blocklist: []string{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Serials whose id contains a blocked word when the blocklist is off.
+	for serial, word := range map[int64]string{6283: "anus", 24628: "b0ob", 71590: "puta"} {
+		raw, err := unfiltered.Encode([]uint64{uint64(serial)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(strings.ToLower(raw), word) {
+			t.Fatalf("serial %d: unfiltered id %q does not contain %q", serial, raw, word)
+		}
+		id, err := e.Encode(serial)
+		if err != nil {
+			t.Fatalf("encode %d: %v", serial, err)
+		}
+		if strings.Contains(strings.ToLower(id), word) {
+			t.Errorf("serial %d: id %q contains %q", serial, id, word)
+		}
+		if got, err := e.Decode(id); err != nil || got != serial {
+			t.Errorf("decode %q = %d, %v, want %d", id, got, err, serial)
+		}
+	}
 }
 
 func TestEncode_Errors(t *testing.T) {
