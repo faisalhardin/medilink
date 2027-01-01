@@ -23,7 +23,8 @@
 ## Config
 - Copy `files/etc/medilink/medilink.development.yaml.example` → `medilink.development.yaml` (gitignored)
 - Default API `127.0.0.1:8080`; frontend callback often `http://127.0.0.1:5173`
-- API and `encode-board-public-ids` need `journey_board.sqids_alphabet` or env `JOURNEY_BOARD_SQIDS_ALPHABET` (overrides YAML): private shuffled unique ASCII letters/digits, never committed, never changed per env. The example placeholder is rejected.
+- Secrets JSON: copy `files/etc/configuration/medilink.development.json.example` → `medilink.development.json` (gitignored). API and `encode-board-public-ids` need `data.journey_board.sqids_alphabet` there: private shuffled unique ASCII letters/digits, never committed, never changed per env. The example placeholder is rejected.
+- General settings such as `journey_board.max_per_clinic` go in the YAML, secrets in the JSON; no env vars for business config.
 
 ## Test / clean
 - `make test` → `go test ./tests -v` only
