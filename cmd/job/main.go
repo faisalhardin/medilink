@@ -41,14 +41,6 @@ func main() {
 		log.Fatalf("failed to init the config: %v", err)
 	}
 
-	var boardEncoder *boardid.Encoder
-	if encodeBoards {
-		boardEncoder, err = boardid.New(cfg.JourneyBoard.SqidsAlphabet)
-		if err != nil {
-			log.Fatalf("failed to init the board id encoder: %v", err)
-		}
-	}
-
 	vault, err := config.NewVault()
 	if err != nil {
 		log.Fatalf("failed to init the vault: %v", err)
@@ -57,6 +49,14 @@ func main() {
 	cfg.Vault = vault.Data
 
 	ilog.SetupLogging(cfg)
+
+	var boardEncoder *boardid.Encoder
+	if encodeBoards {
+		boardEncoder, err = boardid.New(cfg.Vault.JourneyBoard.SqidsAlphabet)
+		if err != nil {
+			log.Fatalf("failed to init the board id encoder: %v", err)
+		}
+	}
 
 	db, err := xormlib.NewDBConnection(cfg)
 	if err != nil {

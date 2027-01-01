@@ -33,7 +33,3 @@ web_config:
 
 journey_board:
   max_per_clinic: 3
-  # Required by the API. The placeholder is rejected at startup: replace it with a private,
-  # shuffled set of unique ASCII letters and digits. Keep it unchanged for as long as this
-  # environment's board ids exist. In production set JOURNEY_BOARD_SQIDS_ALPHABET instead.
-  sqids_alphabet: "REPLACE_WITH_YOUR_OWN_SHUFFLED_ALPHABET"

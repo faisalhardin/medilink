@@ -38,7 +38,7 @@ func TestNew_RejectsAlphabet(t *testing.T) {
 			if err == nil || e != nil {
 				t.Fatalf("encoder=%v err=%v, want an error", e, err)
 			}
-			for _, want := range []string{"journey_board.sqids_alphabet", "JOURNEY_BOARD_SQIDS_ALPHABET", tc.reason} {
+			for _, want := range []string{"data.journey_board.sqids_alphabet", "files/etc/configuration", tc.reason} {
 				if !strings.Contains(err.Error(), want) {
 					t.Errorf("error %q does not contain %q", err, want)
 				}

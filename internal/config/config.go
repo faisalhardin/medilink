@@ -63,6 +63,13 @@ type Vault struct {
 	JWTCredential JWTCredential    `json:"jwt_credential"`
 	Redis         RedisCredentials `json:"redis_credentials"`
 	SatuSehatAuth SatuSehatAuth    `json:"satusehat_auth"`
+
+	JourneyBoard JourneyBoardConfig `json:"journey_board"`
+}
+
+type JourneyBoardConfig struct {
+	// SqidsAlphabet is a secret: never log it. NewVault does not validate it; boardid.New does.
+	SqidsAlphabet string `json:"sqids_alphabet"`
 }
 
 type RedisCredentials struct {
@@ -117,8 +124,6 @@ type IdempotencyConfig struct {
 
 type JourneyBoard struct {
 	MaxPerClinic int `yaml:"max_per_clinic"`
-	// SqidsAlphabet is a secret: never log it. New does not validate it; boardid.New does.
-	SqidsAlphabet string `yaml:"sqids_alphabet"`
 }
 
 type SatuSehatAuth struct {
@@ -126,10 +131,7 @@ type SatuSehatAuth struct {
 	ClientSecret string `json:"client_secret"` // Client Secret from Kementerian Kesehatan
 }
 
-const (
-	defaultMaxBoardsPerClinic = 3
-	envBoardSqidsAlphabet     = "JOURNEY_BOARD_SQIDS_ALPHABET"
-)
+const defaultMaxBoardsPerClinic = 3
 
 func New(repoName string) (*Config, error) {
 	dir, _ := os.Getwd()
@@ -160,9 +162,6 @@ func New(repoName string) (*Config, error) {
 
 	if cfg.JourneyBoard.MaxPerClinic <= 0 {
 		cfg.JourneyBoard.MaxPerClinic = defaultMaxBoardsPerClinic
-	}
-	if alphabet := os.Getenv(envBoardSqidsAlphabet); alphabet != "" {
-		cfg.JourneyBoard.SqidsAlphabet = alphabet
 	}
 	return &cfg, nil
 }

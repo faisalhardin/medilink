@@ -13,7 +13,7 @@ const (
 	minIDLength       = 8
 	maxIDLength       = 16 // mdl_mst_journey_board.public_id is varchar(16)
 
-	alphabetErrPrefix = "invalid journey_board.sqids_alphabet (env JOURNEY_BOARD_SQIDS_ALPHABET)"
+	alphabetErrPrefix = "invalid data.journey_board.sqids_alphabet in files/etc/configuration/medilink.<ENVIRONMENT>.json"
 )
 
 type Encoder struct {

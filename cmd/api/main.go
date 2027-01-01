@@ -93,10 +93,6 @@ func main() {
 		log.Fatalf("failed to init the config: %v", err)
 	}
 
-	if _, err := boardid.New(cfg.JourneyBoard.SqidsAlphabet); err != nil {
-		log.Fatalf("failed to init the board id encoder: %v", err)
-	}
-
 	vault, err := config.NewVault()
 	if err != nil {
 		log.Fatalf("failed to init the vault: %v", err)
@@ -105,6 +101,10 @@ func main() {
 	cfg.Vault = vault.Data
 
 	logSetup.SetupLogging(cfg)
+
+	if _, err := boardid.New(cfg.Vault.JourneyBoard.SqidsAlphabet); err != nil {
+		log.Fatalf("failed to init the board id encoder: %v", err)
+	}
 
 	// Create cancellable context for graceful shutdown
 	ctx, cancel := context.WithCancel(context.Background())
