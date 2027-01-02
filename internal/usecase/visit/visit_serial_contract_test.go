@@ -39,7 +39,7 @@ func newBackfilledDB(t *testing.T) *serialDB {
 	d.exec(t, `
 		DROP TABLE mdl_mst_visit_serial;
 		ALTER TABLE mdl_trx_patient_visit DROP COLUMN visit_serial_number;
-		ALTER TABLE mdl_mst_journey_board DROP COLUMN hidden_at;
+		ALTER TABLE mdl_mst_journey_board DROP COLUMN hidden_at, DROP COLUMN public_id;
 		INSERT INTO mdl_trx_patient_visit (id_mst_patient, id_mst_institution, id_mst_journey_board, create_time, update_time, delete_time) VALUES
 			(101, 1, 3, '2026-01-03', '2026-02-01', NULL),
 			(102, 1, 3, '2026-01-01', '2026-02-01', NULL),

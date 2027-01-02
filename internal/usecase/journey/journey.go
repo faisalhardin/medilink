@@ -26,7 +26,6 @@ const (
 	WrapMsgListJourneyBoard      = WrapMsgPrefix + "ListJourneyBoard"
 	WrapMsgGetJourneyBoardDetail = WrapMsgPrefix + "GetJourneyBoardDetail"
 	WrapMsgUpdateJourneyBoard    = WrapMsgPrefix + "UpdateJourneyBoard"
-	WrapMsgDeleteJourneyBoard    = WrapMsgPrefix + "DeleteJourneyBoard"
 
 	WrapMsgListJourneyPoints     = WrapMsgPrefix + "ListJourneyPoints "
 	WrapMsgInsertNewJourneyPoint = WrapMsgPrefix + "InsertNewJourneyPoint"
@@ -45,62 +44,13 @@ type JourneyUC struct {
 	PatientDB    patientRepo.PatientDB
 	Transaction  xorm.DBTransactionInterface
 	RoomLocation RoomLocationPort
+
+	// MaxBoardsPerClinic is reported to clients. Nothing enforces it yet.
+	MaxBoardsPerClinic int
 }
 
 func NewJourneyUC(conn *JourneyUC) *JourneyUC {
 	return conn
-}
-
-func (u *JourneyUC) InsertNewJourneyBoard(ctx context.Context, journeyBoard *model.MstJourneyBoard) (err error) {
-	err = u.JourneyDB.InsertNewJourneyBoard(ctx, journeyBoard)
-	if err != nil {
-		err = errors.Wrap(err, WrapMsgInsertNewJourneyBoard)
-		return
-	}
-
-	return
-}
-
-func (u *JourneyUC) ListJourneyBoard(ctx context.Context, params model.GetJourneyBoardParams) (journeyBoards []model.MstJourneyBoard, err error) {
-	journeyBoards, err = u.JourneyDB.ListJourneyBoard(ctx, params)
-	if err != nil {
-		err = errors.Wrap(err, WrapMsgListJourneyBoard)
-		return
-	}
-
-	return
-}
-
-func (u *JourneyUC) GetJourneyBoardDetail(ctx context.Context, params model.GetJourneyBoardParams) (journeyBoardDetail model.JourneyBoardJoinJourneyPoint, err error) {
-	if len(params.ID) == 0 {
-		err = errors.New("missing board id")
-		return
-	}
-
-	journeyBoard, err := u.JourneyDB.GetJourneyBoardByParams(ctx, model.MstJourneyBoard{
-		ID: params.ID[0],
-	})
-	if err != nil {
-		err = errors.Wrap(err, WrapMsgGetJourneyBoardDetail)
-		return
-	}
-
-	journeyPoints, _, err := u.JourneyDB.ListJourneyPoints(ctx, model.GetJourneyPointParams{
-		IDMstBoard: journeyBoard.ID,
-	})
-	if err != nil {
-		err = errors.Wrap(err, WrapMsgGetJourneyBoardDetail)
-		return
-	}
-
-	journeyBoardDetail.JourneyPoints = journeyPoints
-	journeyBoardDetail.ID = journeyBoard.ID
-	journeyBoardDetail.Name = journeyBoard.Name
-	journeyBoardDetail.IDMstInstitution = journeyBoard.IDMstInstitution
-	journeyBoardDetail.CreateTime = journeyBoard.CreateTime
-	journeyBoardDetail.UpdateTime = journeyBoard.UpdateTime
-
-	return
 }
 
 func (u *JourneyUC) UpdateJourneyBoard(ctx context.Context, journeyBoard *model.MstJourneyBoard) (err error) {
@@ -110,15 +60,6 @@ func (u *JourneyUC) UpdateJourneyBoard(ctx context.Context, journeyBoard *model.
 		return
 	}
 
-	return
-}
-
-func (u *JourneyUC) DeleteJourneyBoard(ctx context.Context, journeyBoard *model.MstJourneyBoard) (err error) {
-	err = u.JourneyDB.DeleteJourneyBoard(ctx, journeyBoard)
-	if err != nil {
-		err = errors.Wrap(err, WrapMsgDeleteJourneyBoard)
-		return
-	}
 	return
 }
 
@@ -280,7 +221,7 @@ func (u *JourneyUC) ArchiveJourneyPoint(ctx context.Context, journeyPoint *model
 	return
 }
 
-// roomLookupErr is the only translation from "no visible room row" to the wire.
+// roomLookupErr is the only translation from "no visible room or board row" to the wire.
 // UserJourneyDB scopes by the JWT clinic and xorm hides archived rows, so a
 // missing room, another clinic, an orphan, and an archived room all arrive as
 // ErrorNoAffectedRow. They leave as one Set404 so the caller cannot tell which.

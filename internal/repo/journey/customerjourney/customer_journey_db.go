@@ -17,7 +17,6 @@ const (
 	WrapMsgListJourneyBoard      = PrefixUserJourneyDB + ".ListJourneyBoard"
 	WrapMsgGetJourneyBoardDetail = PrefixUserJourneyDB + ".GetJourneyBoardDetail"
 	WrapMsgUpdateJourneyBoard    = PrefixUserJourneyDB + ".UpdateJourneyBoard"
-	WrapMsgDeleteJourneyBoard    = PrefixUserJourneyDB + ".DeleteJourneyBoard"
 
 	WrapMsgInserNewJourneyPoint = PrefixUserJourneyDB + ".InsertNewJourneyPoint"
 	WrapMsgListJourneyPoints    = PrefixUserJourneyDB + ".ListJourneyPoints"
@@ -71,6 +70,15 @@ func (c *UserJourneyDB) GetJourneyBoardByParams(ctx context.Context, params mode
 	params.IDMstInstitution = userDetail.InstitutionID
 
 	return c.JourneyDB.GetJourneyBoardByParams(ctx, params)
+}
+
+// GetJourneyBoardByPublicID retrieves a board by its public id for the session clinic.
+func (c *UserJourneyDB) GetJourneyBoardByPublicID(ctx context.Context, publicID string, institutionID int64) (resp model.MstJourneyBoard, err error) {
+	clinic, err := roomClinicID(ctx)
+	if err != nil {
+		return resp, err
+	}
+	return c.JourneyDB.GetJourneyBoardByPublicID(ctx, publicID, clinic)
 }
 
 func (c *UserJourneyDB) GetJourneyBoardByJourneyPoint(ctx context.Context, journeyPoint model.MstJourneyPoint) (resp model.MstJourneyBoard, err error) {
@@ -130,24 +138,6 @@ func (c *UserJourneyDB) UpdateJourneyBoard(ctx context.Context, journeyBoard *mo
 	journeyBoard.IDMstInstitution = userDetail.InstitutionID
 
 	return c.JourneyDB.UpdateJourneyBoard(ctx, journeyBoard)
-}
-
-func (c *UserJourneyDB) DeleteJourneyBoard(ctx context.Context, journeyBoard *model.MstJourneyBoard) (err error) {
-	defer func() {
-		if err != nil {
-			err = errors.Wrap(err, WrapMsgDeleteJourneyBoard)
-		}
-	}()
-
-	userDetail, found := auth.GetUserDetailFromCtx(ctx)
-	if !found {
-		err = commonerr.SetNewUnauthorizedAPICall()
-		return
-	}
-
-	journeyBoard.IDMstInstitution = userDetail.InstitutionID
-
-	return c.JourneyDB.DeleteJourneyBoard(ctx, journeyBoard)
 }
 
 func (c *UserJourneyDB) InsertNewJourneyPoint(ctx context.Context, journeyPoint *model.InsertMstJourneyPoint) (err error) {

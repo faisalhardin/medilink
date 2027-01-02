@@ -253,9 +253,10 @@ func main() {
 	})
 
 	journeyUC := journeyuc.NewJourneyUC(&journeyuc.JourneyUC{
-		JourneyDB:   customerJourneyDB,
-		PatientDB:   patientDB,
-		Transaction: transaction,
+		JourneyDB:          customerJourneyDB,
+		PatientDB:          patientDB,
+		Transaction:        transaction,
+		MaxBoardsPerClinic: cfg.JourneyBoard.MaxPerClinic,
 	})
 
 	odontogramUC := odontogramuc.New(odontogramuc.OdontogramUC{

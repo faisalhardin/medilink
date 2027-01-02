@@ -7,11 +7,11 @@ import (
 )
 
 type JourneyUC interface {
-	InsertNewJourneyBoard(ctx context.Context, journeyBoard *model.MstJourneyBoard) (err error)
 	ListJourneyBoard(ctx context.Context, params model.GetJourneyBoardParams) (journeyBoards []model.MstJourneyBoard, err error)
 	GetJourneyBoardDetail(ctx context.Context, params model.GetJourneyBoardParams) (resp model.JourneyBoardJoinJourneyPoint, err error)
 	UpdateJourneyBoard(ctx context.Context, journeyBoard *model.MstJourneyBoard) (err error)
-	DeleteJourneyBoard(ctx context.Context, journeyBoard *model.MstJourneyBoard) (err error)
+	ListJourneyBoardV2(ctx context.Context) (list model.JourneyBoardListV2, err error)
+	GetJourneyBoardDetailV2(ctx context.Context, id string) (resp model.JourneyBoardDetailV2, err error)
 
 	ListJourneyPoints(ctx context.Context, params model.GetJourneyPointParams) (servicePoint []model.ListJourneyPointResponse, err error)
 	InsertNewJourneyPoint(ctx context.Context, journeyPoint *model.MstJourneyPoint) (response model.InsertJourneyPointResponse, err error)
