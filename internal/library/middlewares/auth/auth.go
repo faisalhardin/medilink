@@ -127,6 +127,30 @@ func (m *Module) RequirePermission(requiredPermission string) func(http.Handler)
 	}
 }
 
+// RequireAdministrator admits only the administrator role. No permission code grants access.
+func (m *Module) RequireAdministrator(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := r.Context()
+		userDetail, found := GetUserDetailFromCtx(ctx)
+		if !found {
+			handleError(ctx, w, r, commonerr.SetNewUnauthorizedAPICall())
+			return
+		}
+
+		userDetail.EnsureAuthSets()
+		if !userDetail.RolesIDSet[roleconst.Administrator] {
+			handleError(ctx, w, r, commonerr.SetNewError(
+				http.StatusForbidden,
+				"insufficient_permissions",
+				"User does not have the administrator role",
+			))
+			return
+		}
+
+		next.ServeHTTP(w, r)
+	})
+}
+
 func (m *Module) RequireAnyPermission(permissions ...string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

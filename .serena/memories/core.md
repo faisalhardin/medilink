@@ -6,7 +6,7 @@ Module: `github.com/faisalhardin/medilink`. Path: workspace `backend/`; sibling 
 ## Source map
 - `cmd/api` — HTTP server DI wire-up
 - `cmd/job`, `cmd/cleanup` — batch/workers; `cmd/job encode-board-public-ids` fills null board `public_id`
-- `internal/server` — Chi routes (`/v1/...`, `/ping`)
+- `internal/server` — Chi routes (`/v1/...`, `/v2/journey/board`, `/ping`)
 - `internal/http/<domain>` — handlers
 - `internal/usecase/<domain>` — business logic
 - `internal/repo/<domain>` — DB/cache/HTTP (Xorm/pgx, Redis/inmemory, SatuSehat)
@@ -23,6 +23,8 @@ Handlers → usecases → repos. Interfaces in `internal/entity/*`; impl in `int
 
 ## API surface
 Prefix `/v1`. Auth `/v1/auth/*` (Google OAuth/goth, JWT refresh, sessions). Authed: institution, patient, visit (+ diagnosis/anamnesa/procedure/contributors), visit-detail, journey, odontogram, staff, compensation-period, recall, lookups (`/icd10|doctor|nurse|icd9cm/search`), admin/product. Health: `GET /ping`.
+Prefix `/v2` (authed): only `GET /v2/journey/board` and `GET /v2/journey/board/{id}` (public id, then table id).
+Board rules: v1 `POST`/`DELETE` are 405, v1 `PATCH` is administrator only, hidden boards are a 404 or left out for non-administrators. Details: README "Journey board public ids".
 Payday, worksheet, wage, and wage-snapshot routes + tables: `mem:compensation`.
 
 ## Invariants

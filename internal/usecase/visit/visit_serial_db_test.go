@@ -136,7 +136,8 @@ func newSerialDB(t *testing.T) *serialDB {
 			create_time timestamptz NOT NULL,
 			update_time timestamptz NOT NULL,
 			delete_time timestamptz NULL,
-			hidden_at timestamptz NULL
+			hidden_at timestamptz NULL,
+			public_id varchar(16) NULL
 		);
 		CREATE TABLE mdl_trx_visit_product (
 			id serial4 PRIMARY KEY,

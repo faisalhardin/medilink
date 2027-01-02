@@ -24,25 +24,6 @@ func New(handler *JourneyHandler) *JourneyHandler {
 	return handler
 }
 
-func (h *JourneyHandler) InsertNewJourneyBoard(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-
-	request := model.MstJourneyBoard{}
-	err := bindingBind(r, &request)
-	if err != nil {
-		commonwriter.SetError(ctx, w, err)
-		return
-	}
-
-	err = h.JourneyUC.InsertNewJourneyBoard(ctx, &request)
-	if err != nil {
-		commonwriter.SetError(ctx, w, err)
-		return
-	}
-
-	commonwriter.SetOKWithData(ctx, w, "ok")
-}
-
 func (h *JourneyHandler) ListJourneyBoard(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
@@ -84,6 +65,30 @@ func (h *JourneyHandler) GetJourneyBoard(w http.ResponseWriter, r *http.Request)
 	commonwriter.SetOKWithData(ctx, w, resp)
 }
 
+func (h *JourneyHandler) ListJourneyBoardV2(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+
+	resp, err := h.JourneyUC.ListJourneyBoardV2(ctx)
+	if err != nil {
+		commonwriter.SetError(ctx, w, err)
+		return
+	}
+
+	commonwriter.SetOKWithData(ctx, w, resp)
+}
+
+func (h *JourneyHandler) GetJourneyBoardV2(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+
+	resp, err := h.JourneyUC.GetJourneyBoardDetailV2(ctx, chi.URLParam(r, "id"))
+	if err != nil {
+		commonwriter.SetError(ctx, w, err)
+		return
+	}
+
+	commonwriter.SetOKWithData(ctx, w, resp)
+}
+
 func (h *JourneyHandler) UpdateJourneyBoard(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
@@ -95,25 +100,6 @@ func (h *JourneyHandler) UpdateJourneyBoard(w http.ResponseWriter, r *http.Reque
 	}
 
 	err = h.JourneyUC.UpdateJourneyBoard(ctx, request)
-	if err != nil {
-		commonwriter.SetError(ctx, w, err)
-		return
-	}
-
-	commonwriter.SetOKWithData(ctx, w, "ok")
-}
-
-func (h *JourneyHandler) DeleteJourneyBoard(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-
-	request := &model.MstJourneyBoard{}
-	err := bindingBind(r, request)
-	if err != nil {
-		commonwriter.SetError(ctx, w, err)
-		return
-	}
-
-	err = h.JourneyUC.DeleteJourneyBoard(ctx, request)
 	if err != nil {
 		commonwriter.SetError(ctx, w, err)
 		return

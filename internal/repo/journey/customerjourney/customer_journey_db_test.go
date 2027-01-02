@@ -84,6 +84,12 @@ func (r *recordingRoomDB) ReplaceLinks(_ context.Context, set model.LinkSet) err
 	return nil
 }
 
+func (r *recordingRoomDB) GetJourneyBoardByPublicID(_ context.Context, _ string, clinic int64) (model.MstJourneyBoard, error) {
+	r.calls++
+	r.institution = clinic
+	return model.MstJourneyBoard{}, nil
+}
+
 func roomCalls(c *UserJourneyDB) map[string]func(context.Context) error {
 	return map[string]func(context.Context) error{
 		"get": func(ctx context.Context) error {
@@ -303,5 +309,23 @@ func TestRoomLockWrappersStampCallerClinic(t *testing.T) {
 		if repo.calls != 1 || repo.institution != 7 {
 			t.Fatalf("%s: calls=%d institution=%d, want 1 and 7", verb, repo.calls, repo.institution)
 		}
+	}
+}
+
+func TestGetJourneyBoardByPublicIDStampsCallerClinic(t *testing.T) {
+	repo := &recordingRoomDB{}
+	c := &UserJourneyDB{JourneyDB: repo}
+	_, err := c.GetJourneyBoardByPublicID(auth.SetUserDetailToCtx(context.Background(), model.UserJWTPayload{}), "aB3dE9xZ", 99)
+	assertWire(t, err, commonerr.Set404())
+	if repo.calls != 0 {
+		t.Fatalf("no clinic reached the repo %d time(s)", repo.calls)
+	}
+
+	ctx := auth.SetUserDetailToCtx(context.Background(), model.UserJWTPayload{InstitutionID: 7})
+	if _, err := c.GetJourneyBoardByPublicID(ctx, "aB3dE9xZ", 99); err != nil {
+		t.Fatal(err)
+	}
+	if repo.calls != 1 || repo.institution != 7 {
+		t.Fatalf("calls=%d institution=%d, want 1 and 7", repo.calls, repo.institution)
 	}
 }

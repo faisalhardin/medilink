@@ -94,9 +94,8 @@ func RegisterRoutes(m *module) http.Handler {
 				journey.Route("/board", func(board chi.Router) {
 					board.Get("/{id}", m.httpHandler.JourneyHandler.GetJourneyBoard)
 					board.Get("/", m.httpHandler.JourneyHandler.ListJourneyBoard)
-					board.Post("/", m.httpHandler.JourneyHandler.InsertNewJourneyBoard)
-					board.Patch("/", m.httpHandler.JourneyHandler.UpdateJourneyBoard)
-					board.Delete("/", m.httpHandler.JourneyHandler.DeleteJourneyBoard)
+					board.With(m.middlewareModule.RequireAdministrator).
+						Patch("/", m.httpHandler.JourneyHandler.UpdateJourneyBoard)
 				})
 
 				journey.Route("/point", func(point chi.Router) {
@@ -269,6 +268,13 @@ func RegisterRoutes(m *module) http.Handler {
 				product.With(m.middlewareModule.RequirePermission(permconst.ProductDelete)).
 					Delete("/", m.httpHandler.ProductHandler.DeleteMstProduct)
 			})
+		})
+	})
+	r.Route("/v2", func(v2 chi.Router) {
+		v2.Use(m.middlewareModule.AuthHandler)
+		v2.Route("/journey/board", func(board chi.Router) {
+			board.Get("/", m.httpHandler.JourneyHandler.ListJourneyBoardV2)
+			board.Get("/{id}", m.httpHandler.JourneyHandler.GetJourneyBoardV2)
 		})
 	})
 	r.Get("/ping", m.httpHandler.AuthHandler.PingAPI)

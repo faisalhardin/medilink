@@ -20,9 +20,9 @@ const (
 	WrapMsgInsertNewJourneyBoard         = "InsertNewJourneyBoard"
 	WrapMsgListJourneyBoard              = "ListJourneyBoard"
 	WrapMsgGetJourneyBoardByID           = "GetJourneyBoardByID"
+	WrapMsgGetJourneyBoardByPublicID     = "GetJourneyBoardByPublicID"
 	WrapMsgGetJourneyBoardDetail         = "GetJourneyBoardDetail"
 	WrapMsgUpdateJourneyBoard            = "UpdateJourneyBoard"
-	WrapMsgDeleteJourneyBoard            = "DeleteJourneyBoard"
 	WrapMsgGetJourneyBoardByJourneyPoint = "GetJourneyBoardByJourneyPoint"
 
 	WrapMsgInserNewJourneyPoint = "InsertNewJourneyPoint"
@@ -128,6 +128,25 @@ func (c *JourneyDB) GetJourneyBoardByParams(ctx context.Context, params model.Ms
 	return
 }
 
+// GetJourneyBoardByPublicID always filters by clinic, so clinic 0 finds nothing.
+func (c *JourneyDB) GetJourneyBoardByPublicID(ctx context.Context, publicID string, institutionID int64) (resp model.MstJourneyBoard, err error) {
+	found, err := c.DB.SlaveDB.Table(database.MstJourneyBoardTable).
+		Where("public_id = ?", publicID).
+		Where("id_mst_institution = ?", institutionID).
+		Get(&resp)
+	if err != nil {
+		err = errors.Wrap(err, WrapMsgGetJourneyBoardByPublicID)
+		return
+	}
+
+	if !found {
+		err = errors.Wrap(constant.ErrorNoAffectedRow, WrapMsgGetJourneyBoardByPublicID)
+		return
+	}
+
+	return
+}
+
 func (c *JourneyDB) GetJourneyBoardByJourneyPoint(ctx context.Context, journeyPoint model.MstJourneyPoint) (resp model.MstJourneyBoard, err error) {
 	if journeyPoint.ID <= 0 && journeyPoint.ShortID == "" {
 		err = errors.New("missing journey point id or short id")
@@ -202,22 +221,6 @@ func (c *JourneyDB) UpdateJourneyBoard(ctx context.Context, journeyBoard *model.
 	}
 	if count == 0 {
 		err = errors.Wrap(constant.ErrorNoAffectedRow, WrapMsgUpdateJourneyBoard)
-		return
-	}
-
-	return
-}
-
-func (c *JourneyDB) DeleteJourneyBoard(ctx context.Context, journeyBoard *model.MstJourneyBoard) (err error) {
-	session := c.DB.MasterDB.Table(database.MstJourneyBoardTable)
-	count, err := session.
-		Delete(journeyBoard)
-	if err != nil {
-		err = errors.Wrap(err, WrapMsgDeleteJourneyBoard)
-		return
-	}
-	if count == 0 {
-		err = errors.Wrap(constant.ErrorNoAffectedRow, WrapMsgDeleteJourneyBoard)
 		return
 	}
 

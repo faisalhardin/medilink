@@ -26,6 +26,7 @@ func TestJourneyBoardJSONOmitsHiddenAt(t *testing.T) {
 	got, err := json.Marshal(MstJourneyBoard{
 		ID: 3, Name: "Board", IDMstInstitution: 1, CreateTime: at, UpdateTime: at,
 		HiddenAt: sql.NullTime{Time: at, Valid: true},
+		PublicID: sql.NullString{String: "aB3dE9xZ", Valid: true},
 	})
 	if err != nil {
 		t.Fatal(err)

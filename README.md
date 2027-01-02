@@ -103,11 +103,24 @@ Each journey board has a `public_id`: its `board_serial` encoded with [Sqids](ht
 
 | Setting | File | Meaning |
 |---------|------|---------|
-| `journey_board.max_per_clinic` | `files/etc/medilink/medilink.<ENVIRONMENT>.yaml` | Maximum boards per clinic. Missing, zero or negative means 3. Not enforced yet. |
+| `journey_board.max_per_clinic` | `files/etc/medilink/medilink.<ENVIRONMENT>.yaml` | Maximum boards per clinic, returned as `journey_board_limit`. Missing, zero or negative means 3. Still not enforced. |
 | `data.journey_board.sqids_alphabet` | `files/etc/configuration/medilink.<ENVIRONMENT>.json` (secrets) | Private, shuffled set of unique ASCII letters and digits (at least 3; use all 62) |
 
 - **Set the alphabet before you deploy.** The API does not start without a valid one, so add it to the production secrets JSON before deploying this version. For local development, replace the placeholder from `medilink.development.json.example` in your own `medilink.development.json`.
 - **Never change an environment's alphabet, and keep it out of git.** This repository is public. Stored ids are not rewritten, so after a change they no longer decode.
+
+Two reads return public ids. Both cover only the live boards of the caller's clinic:
+
+- `GET /v2/journey/board` returns `boards` (`id`, `name`, `public_id`, `hidden`), `journey_board_limit` and `journey_board_count`. The count includes hidden boards for every role. It takes no query parameters.
+- `GET /v2/journey/board/{id}` returns the v1 board body plus `public_id` and `hidden`. It looks the id up as a stored `public_id` first, then as a numeric table id.
+
+`public_id` is `null` until the job below fills it. Only administrators see hidden boards, on v1 and v2. A board that is missing, malformed, archived, hidden from the caller or in another clinic always gets the same `404`, and so does a session without a clinic. One exception: v1 get answers `400` to an id that is not a 64-bit integer.
+
+On `/v1/journey/board`:
+
+- `POST` and `DELETE` are refused with `405`. No API can create a board until `POST /v2/journey/board` ships.
+- `PATCH` is for administrators only. Others get `403`.
+- `GET` leaves hidden boards out for non-administrators. Its response has no `public_id` or `hidden`.
 
 Boards without a `public_id`, including soft-deleted ones, are filled by a one-shot job. It is not in the Docker image. Run it from a source checkout, at the repo root, with the target environment's YAML and JSON files under `files/etc/` and the same alphabet as that environment's API:
 

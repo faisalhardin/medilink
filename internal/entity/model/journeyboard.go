@@ -19,6 +19,9 @@ type MstJourneyBoard struct {
 
 	// HiddenAt is read-only (<-). Otherwise every board update would write it back as NULL.
 	HiddenAt sql.NullTime `xorm:"<- 'hidden_at'" json:"-"`
+
+	// PublicID is read-only (<-) because only the public_id job fills it.
+	PublicID sql.NullString `xorm:"<- 'public_id'" json:"-"`
 }
 
 // JourneyBoardSerial is a board's identity as the public_id job reads it, soft-deleted boards included.
@@ -231,6 +234,29 @@ type GetJourneyPointParams struct {
 type JourneyBoardJoinJourneyPoint struct {
 	MstJourneyBoard `xorm:"extends"`
 	JourneyPoints   []ListJourneyPointResponse `xorm:"mst_journey_point" json:"journey_points"`
+}
+
+// JourneyBoardSummary is one row of GET /v2/journey/board.
+type JourneyBoardSummary struct {
+	ID       int64       `json:"id"`
+	Name     string      `json:"name"`
+	PublicID null.String `json:"public_id"`
+	Hidden   bool        `json:"hidden"`
+}
+
+// JourneyBoardListV2 is the GET /v2/journey/board body. Count covers every live
+// board of the clinic, including hidden ones that Boards leaves out.
+type JourneyBoardListV2 struct {
+	Boards []JourneyBoardSummary `json:"boards"`
+	Limit  int                   `json:"journey_board_limit"`
+	Count  int                   `json:"journey_board_count"`
+}
+
+// JourneyBoardDetailV2 is the v1 board body plus the public id and hidden state.
+type JourneyBoardDetailV2 struct {
+	JourneyBoardJoinJourneyPoint
+	PublicID null.String `json:"public_id"`
+	Hidden   bool        `json:"hidden"`
 }
 
 type GetServicePointParams struct {
