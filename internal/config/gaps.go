@@ -2,6 +2,7 @@ package config
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"reflect"
 	"strings"
@@ -69,6 +70,31 @@ func LogGaps(cfg *Config) {
 	if len(gaps) > 0 {
 		log.WarnWithFields("config settings are missing or empty", logger.KV{"settings": gaps})
 	}
+}
+
+// CheckRequired returns an error that names every blank setting the API cannot start without.
+// It checks the loaded values, so it works even when LogGaps is skipped. The error never contains a value.
+func CheckRequired(cfg *Config) error {
+	var blank []string
+	for _, required := range []struct {
+		setting string
+		value   string
+	}{
+		{"data.journey_board.sqids_alphabet", cfg.Vault.JourneyBoard.SqidsAlphabet},
+		{"data.db_master.dsn", cfg.Vault.DBMaster.DSN},
+		{"data.db_slave.dsn", cfg.Vault.DBSlave.DSN},
+		{"data.google_auth.client_id", cfg.Vault.GoogleAuth.ClientID},
+		{"data.google_auth.client_secret", cfg.Vault.GoogleAuth.ClientSecret},
+		{"data.google_auth.key", cfg.Vault.GoogleAuth.Key},
+	} {
+		if isEmpty(required.value) {
+			blank = append(blank, required.setting)
+		}
+	}
+	if len(blank) > 0 {
+		return fmt.Errorf("missing or empty in %s: %s", vaultFile(), strings.Join(blank, ", "))
+	}
+	return nil
 }
 
 // findGaps decodes content with the loader's own unmarshal, so keys match exactly as they do when loading.

@@ -103,6 +103,10 @@ func main() {
 	logSetup.SetupLogging(cfg)
 	config.LogGaps(cfg)
 
+	if err := config.CheckRequired(cfg); err != nil {
+		log.Fatalf("required config is not set: %v", err)
+	}
+
 	if _, err := boardid.New(cfg.Vault.JourneyBoard.SqidsAlphabet); err != nil {
 		log.Fatalf("failed to init the board id encoder: %v", err)
 	}
