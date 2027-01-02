@@ -45,6 +45,10 @@ test:
 	@echo "Testing..."
 	@go test ./tests -v
 
+# Check model nullability rule (CLAUDE.md "Model nullability"); fails on violations not in tools/nullcheck/baseline.txt
+lint-models:
+	@go run ./tools/nullcheck
+
 # Clean the binary
 clean:
 	@echo "Cleaning..."
@@ -125,4 +129,4 @@ migrate-set:
 migrate-hash:
 	@$(ATLAS) migrate hash --env $(ATLAS_ENV)
 
-.PHONY: all build run test clean install-atlas migrate-diff migrate-apply migrate-status migrate-lint migrate-set migrate-hash
+.PHONY: all build run test lint-models clean install-atlas migrate-diff migrate-apply migrate-status migrate-lint migrate-set migrate-hash
