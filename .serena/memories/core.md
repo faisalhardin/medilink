@@ -12,7 +12,7 @@ Module: `github.com/faisalhardin/medilink`. Path: workspace `backend/`; sibling 
 - `internal/repo/<domain>` — DB/cache/HTTP (Xorm/pgx, Redis/inmemory, SatuSehat)
 - `internal/entity/{model,http,usecase,repo,constant}` — DTOs, interfaces, constants
 - `internal/library` — middleware, errors, DB helpers, validation, idempotency
-- `internal/config` — YAML + vault/env; `LogGaps` warns about missing or empty settings at API startup
+- `internal/config` — YAML + vault/env; `LogGaps` warns about missing or empty settings at API startup, then `CheckRequired` stops the API if the alphabet, a DB DSN or a Google credential is blank
 - `schema/schema.sql` + `schema/migrations/` — Atlas desired state + versioned SQL; `schema/archive/medianne/` frozen history
 - `files/etc/medilink/` — env YAMLs (dev yaml gitignored; use `*.example`)
 - `docs/` — API/notes

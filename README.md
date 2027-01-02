@@ -99,7 +99,7 @@ make clean
 
 ## Startup config check
 
-At startup the API logs one warning that lists every missing or empty setting in `files/etc/medilink/medilink.<ENVIRONMENT>.yaml` and `files/etc/configuration/medilink.<ENVIRONMENT>.json`. It names the setting, the file and the problem, never a value. It only warns: it does not stop the server, and defaults still apply.
+At startup the API logs one warning that lists every missing or empty setting in `files/etc/medilink/medilink.<ENVIRONMENT>.yaml` and `files/etc/configuration/medilink.<ENVIRONMENT>.json`. It names the setting, the file and the problem, never a value. Defaults still apply.
 
 - **Missing:** the key, or a section containing it, is not in the file. A section set to null counts as not in the file.
 - **Empty:** the key is there, but its value is null, blank text or the number 0. `false` is not empty.
@@ -110,6 +110,19 @@ Two exceptions are not reported:
 - `data.redis_credentials.auth_key`.
 
 The settings come from the structs in `internal/config/config.go`, so a new field is checked without extra code.
+
+Right after the warning, the API stops with exit code 1 if any of these settings in `files/etc/configuration/medilink.<ENVIRONMENT>.json` is missing or empty:
+
+- `data.journey_board.sqids_alphabet`
+- `data.db_master.dsn`
+- `data.db_slave.dsn`
+- `data.google_auth.client_id`
+- `data.google_auth.client_secret`
+- `data.google_auth.key`
+
+One fatal error names all of them that are blank. This applies in every environment, including development. Every other setting only causes the warning.
+
+`medilink.development.json.example` leaves all of these blank except the alphabet, which has a placeholder that the API rejects. Fill in all six in your own `medilink.development.json` before you start the API.
 
 ## Journey board public ids
 
