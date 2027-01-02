@@ -133,16 +133,25 @@ type SatuSehatAuth struct {
 
 const defaultMaxBoardsPerClinic = 3
 
+// environment comes from the ENVIRONMENT variable and defaults to development.
+func environment() string {
+	if env := os.Getenv("ENVIRONMENT"); env != "" {
+		return env
+	}
+	return "development"
+}
+
+func configFile() string {
+	return fmt.Sprintf("files/etc/medilink/medilink.%s.yaml", environment())
+}
+
+func vaultFile() string {
+	return fmt.Sprintf("files/etc/configuration/medilink.%s.json", environment())
+}
+
 func New(repoName string) (*Config, error) {
 	dir, _ := os.Getwd()
-
-	// Get environment from ENVIRONMENT variable, default to development
-	env := os.Getenv("ENVIRONMENT")
-	if env == "" {
-		env = "development"
-	}
-
-	filename := fmt.Sprintf("files/etc/medilink/medilink.%s.yaml", env)
+	filename := configFile()
 
 	f, err := os.Open(fmt.Sprintf("%s/%s", dir, filename))
 	if err != nil {
@@ -168,14 +177,7 @@ func New(repoName string) (*Config, error) {
 
 func NewVault() (VaultData, error) {
 	dir, _ := os.Getwd()
-
-	// Get environment from ENVIRONMENT variable, default to development
-	env := os.Getenv("ENVIRONMENT")
-	if env == "" {
-		env = "development"
-	}
-
-	filename := fmt.Sprintf("files/etc/configuration/medilink.%s.json", env)
+	filename := vaultFile()
 
 	f, err := os.Open(fmt.Sprintf("%s/%s", dir, filename))
 	if err != nil {

@@ -26,6 +26,7 @@
 - Default API `127.0.0.1:8080`; frontend callback often `http://127.0.0.1:5173`
 - Secrets JSON: copy `files/etc/configuration/medilink.development.json.example` → `medilink.development.json` (gitignored). API and `encode-board-public-ids` need `data.journey_board.sqids_alphabet` there: private shuffled unique ASCII letters/digits, never committed, never changed per env. The example placeholder is rejected.
 - General settings such as `journey_board.max_per_clinic` go in the YAML, secrets in the JSON; no env vars for business config.
+- API startup logs one warning listing missing or empty settings in both files (names only, never values; never stops the server). Rules: README "Startup config check".
 
 ## Test / clean
 - `make test` → `go test ./tests -v` only

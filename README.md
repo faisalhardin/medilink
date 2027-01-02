@@ -97,6 +97,20 @@ clean up binary from the last build
 make clean
 ```
 
+## Startup config check
+
+At startup the API logs one warning that lists every missing or empty setting in `files/etc/medilink/medilink.<ENVIRONMENT>.yaml` and `files/etc/configuration/medilink.<ENVIRONMENT>.json`. It names the setting, the file and the problem, never a value. It only warns: it does not stop the server, and defaults still apply.
+
+- **Missing:** the key, or a section containing it, is not in the file. A section set to null counts as not in the file.
+- **Empty:** the key is there, but its value is null, blank text or the number 0. `false` is not empty.
+
+Two exceptions are not reported:
+
+- Everything under `satusehat_config` and `data.satusehat_auth`, unless `satusehat_config.enabled` is true.
+- `data.redis_credentials.auth_key`.
+
+The settings come from the structs in `internal/config/config.go`, so a new field is checked without extra code.
+
 ## Journey board public ids
 
 Each journey board has a `public_id`: its `board_serial` encoded with [Sqids](https://sqids.org) and a private alphabet.

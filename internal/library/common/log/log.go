@@ -7,7 +7,7 @@ import (
 // testLogHook records WithFields logs. Tests only; not safe with t.Parallel.
 var testLogHook func(level, msg string, fields logger.KV)
 
-// SetTestLogHook installs fn for InfoWithFields and ErrorWithFields. The returned func restores the previous hook.
+// SetTestLogHook installs fn for InfoWithFields, WarnWithFields and ErrorWithFields. The returned func restores the previous hook.
 func SetTestLogHook(fn func(level, msg string, fields logger.KV)) func() {
 	prev := testLogHook
 	testLogHook = fn
@@ -51,6 +51,13 @@ func Fatalf(format string, v ...interface{}) {
 
 func FatalWithFields(msg string, fields logger.KV) {
 	fatalLogger.FatalWithFields(msg, fields)
+}
+
+func WarnWithFields(msg string, fields logger.KV) {
+	if testLogHook != nil {
+		testLogHook("warn", msg, fields)
+	}
+	warnLogger.WarnWithFields(msg, fields)
 }
 
 func Info(args ...interface{}) {

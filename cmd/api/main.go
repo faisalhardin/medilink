@@ -101,6 +101,7 @@ func main() {
 	cfg.Vault = vault.Data
 
 	logSetup.SetupLogging(cfg)
+	config.LogGaps(cfg)
 
 	if _, err := boardid.New(cfg.Vault.JourneyBoard.SqidsAlphabet); err != nil {
 		log.Fatalf("failed to init the board id encoder: %v", err)
