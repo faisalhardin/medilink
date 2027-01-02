@@ -5,7 +5,8 @@
 - `make build` — binary `./main`
 - `make watch` — air live reload (prompts install if missing)
 - `make app` — `.env-dist`→`.env`, realize start `medilink` (ISLOCAL=1)
-- `go run cmd/job/main.go` / `go run cmd/cleanup/main.go` — workers
+- `go run cmd/job/main.go` / `go run cmd/cleanup/main.go` — workers (job without argument = odontogram job)
+- `go run cmd/job/main.go encode-board-public-ids` — fill null board `public_id` from `board_serial`; safe to rerun; needs the target env's alphabet
 
 ## Deps
 - `go mod tidy` from backend root (module medilink, not workspace root)
@@ -16,12 +17,15 @@
 - Migrations (Atlas): `make install-atlas`, `make migrate-diff NAME=…`, `make migrate-hash`, `make migrate-status`, `make migrate-apply` — see `schema/README.md`
 - Local apply: `./scripts/migrate.sh` or `make migrate-apply`
 - Prod apply: Cloud SQL Proxy + `DATABASE_URL` + `./run-migrations-simple.sh` (first cutover: `BASELINE=20260901120000`)
+- Both applies stop before the held version (`HELD_MIGRATION` in `Makefile`) until `RELEASE_HELD=<version>` is set
 - Status: `./check_migrations.sh` → `atlas migrate status`
 - Cloud SQL: `./start-cloud-sql-proxy.sh`
 
 ## Config
 - Copy `files/etc/medilink/medilink.development.yaml.example` → `medilink.development.yaml` (gitignored)
 - Default API `127.0.0.1:8080`; frontend callback often `http://127.0.0.1:5173`
+- Secrets JSON: copy `files/etc/configuration/medilink.development.json.example` → `medilink.development.json` (gitignored). API and `encode-board-public-ids` need `data.journey_board.sqids_alphabet` there: private shuffled unique ASCII letters/digits, never committed, never changed per env. The example placeholder is rejected.
+- General settings such as `journey_board.max_per_clinic` go in the YAML, secrets in the JSON; no env vars for business config.
 
 ## Test / clean
 - `make test` → `go test ./tests -v` only

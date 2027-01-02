@@ -2,7 +2,7 @@
 
 Medianne uses **Atlas versioned migrations**. Desired DDL lives in `schema.sql`; apply history lives in `migrations/`. Historical dated SQL is frozen under `archive/medianne/` (do not add new files there).
 
-**Never** run `atlas schema apply` against production. Only `atlas migrate apply`.
+**Never** run `atlas schema apply` against production. Use `make migrate-apply`, which stops before a [held version](#releasing-the-visit-serial-contract-migration). Running `atlas migrate apply` directly bypasses that hold.
 
 ## Layout
 
@@ -53,7 +53,7 @@ atlas version
 
    ```bash
    make migrate-status
-   make migrate-apply
+   make migrate-apply       # stops before a held version
    ```
 
 `make migrate-diff` cannot generate a nullable column with a `nextval` default (it fails with `NOT NULL constraint is required for bigserial column`). Write that SQL by hand in `schema/migrations/`, including the `CREATE SEQUENCE`, keep `schema.sql` matching, and run `make migrate-hash`.
@@ -68,7 +68,7 @@ Do **not** rewrite migration files that are already recorded in `atlas.sum` and 
 
 ```bash
 make docker-run             # Timescale/Postgres on :5432
-make migrate-apply          # applies baseline + all follow-ups
+make migrate-apply          # applies baseline + follow-ups, up to a held version
 ```
 
 ### Database already fully ahead of Atlas (all follow-ups already applied manually)
@@ -82,7 +82,7 @@ make migrate-set VERSION=20260909130000
 
 ### Database at production lag (through compensation tables only)
 
-Same as prod first cutover: mark baseline, then apply pending:
+Same as prod first cutover: mark baseline, then apply pending versions up to a held one:
 
 ```bash
 make migrate-apply BASELINE=20260901120000
@@ -116,14 +116,14 @@ Steps:
    make migrate-status ATLAS_ENV=prod
    ```
 
-4. **First cutover only** — mark baseline applied, then run pending:
+4. **First cutover only** — mark baseline applied, then run pending versions up to a held one:
 
    ```bash
    BASELINE=20260901120000 ./run-migrations-simple.sh
    # or: make migrate-apply ATLAS_ENV=prod BASELINE=20260901120000
    ```
 
-5. Later deploys (no baseline flag):
+5. Later deploys (no baseline flag). This also stops before a held version:
 
    ```bash
    ./run-migrations-simple.sh
@@ -137,7 +137,7 @@ Before `20260908120000`, if `doctor_id`/`nurse_id` are still varchar, fix invali
 
 Apply migrations `20261227120000` and `20261227130000` before deploying the application version that assigns visit serials. Without the first, creating and reading visits fails. The application also reads `hidden_at` from that migration, so listing boards fails without it.
 
-`20261227130000_backfill_visit_serial_numbers.sql` numbers the visits that exist when it runs. Visits created after that, but before the application assigns serials itself, stay unnumbered. Once that application code is live, run the file once more:
+`20261227130000_backfill_visit_serial_numbers.sql` numbers the visits that exist when it runs. Visits created after that, but before the application assigns serials itself, stay unnumbered. Re-running the file once that application code is live is optional. It gives late visits their numbers before the [contract migration](#releasing-the-visit-serial-contract-migration), which numbers any that remain:
 
 ```bash
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f schema/migrations/20261227130000_backfill_visit_serial_numbers.sql
@@ -146,6 +146,32 @@ psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f schema/migrations/20261227130000_back
 - Use `psql`: Atlas does not re-run a version it has recorded. Do not edit Atlas's history to force it.
 - It prints how many visits and counter rows it wrote. Assigned numbers never change, and a run with nothing new reports 0 for both.
 - Visit writes wait while it runs. Plain reads do not.
+
+## Releasing the visit serial contract migration
+
+`20261231120000_contract_visit_serial_numbers.sql` numbers any remaining visits, then makes the visit number required and unique per clinic. It is held: in every `ATLAS_ENV`, `make migrate-apply` and `./run-migrations-simple.sh` apply only the versions before it and print the command that releases it. Versions later than the held one also wait until it is released.
+
+1. Apply expand and backfill (`20261227120000`, `20261227130000`) with the normal command. The held migration stays pending:
+
+   ```bash
+   ./run-migrations-simple.sh
+   ```
+
+2. Deploy the API.
+3. Wait 2 to 3 clean days.
+4. Take an on-demand Cloud SQL backup.
+5. Check that the held version is pending, then apply it:
+
+   ```bash
+   make migrate-status ATLAS_ENV=prod
+   make migrate-apply ATLAS_ENV=prod RELEASE_HELD=20261231120000
+   # or: RELEASE_HELD=20261231120000 ./run-migrations-simple.sh
+   ```
+
+- After the migration, do not roll the API back below a build that includes BE-3 (`86bb736`, PR #99). Older builds cannot create visits.
+- Visit reads and writes wait while it runs, so run it at a quiet time.
+- If it stops on duplicate numbers, nothing has changed. A person must resolve them before running it again.
+- Running `atlas migrate apply` directly bypasses the hold. Do not do that in production.
 
 ## Optional: polish `schema.sql` from a live DB
 
@@ -165,11 +191,11 @@ make migrate-hash   # only if you also changed migrations/
 | `make migrate-diff NAME=…` | Generate migration from `schema.sql` |
 | `make migrate-hash` | Refresh `atlas.sum` |
 | `make migrate-status` | Show applied / pending |
-| `make migrate-apply` | Apply pending (`BASELINE=` optional) |
+| `make migrate-apply` | Apply pending, up to the held version (`BASELINE=`, `RELEASE_HELD=` optional) |
 | `make migrate-set VERSION=…` | Record version without SQL |
 | `make migrate-lint` | Lint latest migration |
-| `./scripts/migrate.sh` | Local apply wrapper |
-| `./run-migrations-simple.sh` | Prod apply (proxy + `DATABASE_URL`) |
+| `./scripts/migrate.sh` | Local apply wrapper (same hold) |
+| `./run-migrations-simple.sh` | Prod apply (proxy + `DATABASE_URL`, same hold) |
 | `./scripts/build_atlas_baseline.sh` | Rebuild baseline concat from archive (rare) |
 | `./scripts/atlas_inspect_schema.sh` | Regenerate `schema.sql` from a DB |
 

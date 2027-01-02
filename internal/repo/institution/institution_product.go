@@ -2,7 +2,6 @@ package institution
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/faisalhardin/medilink/internal/entity/model"
 	"github.com/faisalhardin/medilink/internal/library/common/commonerr"
@@ -58,7 +57,7 @@ func (c *Conn) FindTrxInstitutionProductByParams(ctx context.Context, request mo
 	}
 
 	if len(request.Name) > 0 {
-		session.Where(fmt.Sprintf("mtip.name ilike '%%%s%%'", request.Name))
+		session.Where("mtip.name ILIKE ?", "%"+request.Name+"%")
 	}
 
 	err = session.
@@ -73,7 +72,14 @@ func (c *Conn) FindTrxInstitutionProductByParams(ctx context.Context, request mo
 	return
 }
 
-func (c *Conn) UpdateTrxInstitutionProduct(ctx context.Context, request *model.UpdateInstitutionProductRequest) (resp model.TrxInstitutionProduct, err error) {
+// UpdateTrxInstitutionProductScoped updates a product with strict institution scoping.
+// This prevents cross-clinic product updates by requiring id_mst_institution match.
+func (c *Conn) UpdateTrxInstitutionProductScoped(ctx context.Context, request *model.UpdateInstitutionProductRequest, institutionID int64) (resp model.TrxInstitutionProduct, err error) {
+	if institutionID == 0 {
+		err = commonerr.SetNewNoInstitutionError()
+		return
+	}
+
 	session := xorm.GetDBSession(ctx)
 	if session == nil {
 		session = c.DB.MasterDB.Context(ctx)
@@ -95,12 +101,17 @@ func (c *Conn) UpdateTrxInstitutionProduct(ctx context.Context, request *model.U
 		session.UseBool("is_treatment")
 	}
 
-	_, err = session.
+	affected, err := session.
 		Table(TrxInstitutionProduct).
-		ID(request.ID).
+		Where("id = ? AND id_mst_institution = ?", request.ID, institutionID).
 		Update(trxProduct)
 	if err != nil {
 		err = errors.Wrap(err, WrapMsgUpdateTrxInstitutionProduct)
+		return
+	}
+
+	if affected == 0 {
+		err = commonerr.SetNewBadRequest("product not found", "Product not found or does not belong to this institution")
 		return
 	}
 

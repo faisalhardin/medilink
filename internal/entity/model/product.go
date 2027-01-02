@@ -1,6 +1,8 @@
 package model
 
 import (
+	"database/sql"
+	"encoding/json"
 	"time"
 
 	customtime "github.com/faisalhardin/medilink/pkg/type/time"
@@ -42,22 +44,22 @@ type FindTrxInstitutionProductParams struct {
 }
 
 type TrxVisitProduct struct {
-	ID                      int64      `xorm:"'id' pk autoincr" json:"id"`
-	IDTrxInstitutionProduct int64      `xorm:"'id_trx_institution_product'" json:"id_trx_institution_product"`
-	IDMstInstitution        int64      `xorm:"'id_mst_institution'" json:"-"`
-	IDTrxPatientVisit       int64      `xorm:"'id_trx_patient_visit'" json:"id_trx_patient_visit"`
-	IDDtlPatientVisit       int64      `xorm:"'id_dtl_patient_visit'" json:"id_dtl_patient_visit"`
-	Name                    string     `xorm:"name" json:"name"`
-	Quantity                int        `xorm:"'quantity'" json:"quantity"`
-	UnitType                string     `xorm:"'unit_type'" json:"unit_type"`
-	Price                   float64    `xorm:"'price'" json:"price"`
-	DiscountRate            float64    `xorm:"'discount_rate'" json:"discount_rate"`
-	DiscountPrice           float64    `xorm:"'discount_price'" json:"discount_price"`
-	TotalPrice              float64    `xorm:"'total_price'" json:"total_price"`
-	AdjustedPrice           float64    `xorm:"adjusted_price" json:"adjusted_price"`
-	CreateTime              time.Time  `json:"-" xorm:"'create_time' created"`
-	UpdateTime              time.Time  `json:"-" xorm:"'update_time' updated"`
-	DeleteTime              *time.Time `json:"-" xorm:"'delete_time' deleted"`
+	ID                      int64           `xorm:"'id' pk autoincr" json:"id"`
+	IDTrxInstitutionProduct int64           `xorm:"'id_trx_institution_product'" json:"id_trx_institution_product"`
+	IDMstInstitution        int64           `xorm:"'id_mst_institution'" json:"-"`
+	IDTrxPatientVisit       int64           `xorm:"'id_trx_patient_visit'" json:"id_trx_patient_visit"`
+	IDDtlPatientVisit       int64           `xorm:"'id_dtl_patient_visit'" json:"id_dtl_patient_visit"`
+	Name                    string          `xorm:"name" json:"name"`
+	Quantity                int             `xorm:"'quantity'" json:"quantity"`
+	UnitType                string          `xorm:"'unit_type'" json:"unit_type"`
+	Price                   float64         `xorm:"'price'" json:"price"`
+	DiscountRate            float64         `xorm:"'discount_rate'" json:"discount_rate"`
+	DiscountPrice           float64         `xorm:"'discount_price'" json:"discount_price"`
+	TotalPrice              float64         `xorm:"'total_price'" json:"total_price"`
+	AdjustedPrice           sql.NullFloat64 `xorm:"'adjusted_price' null" json:"-"`
+	CreateTime              time.Time       `json:"-" xorm:"'create_time' created"`
+	UpdateTime              time.Time       `json:"-" xorm:"'update_time' updated"`
+	DeleteTime              *time.Time      `json:"-" xorm:"'delete_time' deleted"`
 }
 
 type DtlInstitutionProductStock struct {
@@ -136,15 +138,27 @@ type GetVisitProductRequest struct {
 }
 
 type PurchasedProduct struct {
-	IDTrxInstitutionProduct int64   `json:"id"`
-	Quantity                int     `json:"quantity"`
-	Name                    string  `json:"name,omitempty"`
-	Price                   int32   `json:"price"`
-	TotalPrice              int32   `json:"total_price,omitempty"`
-	UnitType                string  `json:"unit_type,omitempty"`
-	DiscountRate            float64 `json:"discount_rate,omitempty"`
-	DiscountPrice           float64 `json:"discount_price,omitempty"`
-	AdjustedPrice           float64 `json:"adjusted_price,omitempty"`
+	IDTrxInstitutionProduct int64        `json:"id"`
+	Quantity                int          `json:"quantity"`
+	Name                    string       `json:"name,omitempty"`
+	Price                   float64      `json:"price"`
+	TotalPrice              float64      `json:"total_price,omitempty"`
+	UnitType                string       `json:"unit_type,omitempty"`
+	DiscountRate            float64      `json:"discount_rate,omitempty"`
+	DiscountPrice           float64      `json:"discount_price,omitempty"`
+	AdjustedPrice           null.Float64 `json:"adjusted_price"`
+}
+
+// MarshalJSON writes the nullable adjusted_price column as a number or null.
+func (p TrxVisitProduct) MarshalJSON() ([]byte, error) {
+	type row TrxVisitProduct
+	return json.Marshal(struct {
+		row
+		AdjustedPrice null.Float64 `json:"adjusted_price"`
+	}{
+		row:           row(p),
+		AdjustedPrice: null.NewFloat64(p.AdjustedPrice.Float64, p.AdjustedPrice.Valid),
+	})
 }
 
 type UpdateTrxVisitProductRequest struct {

@@ -71,6 +71,7 @@ import (
 
 	"github.com/faisalhardin/medilink/internal/library/idempotency"
 	mwmodule "github.com/faisalhardin/medilink/internal/library/middlewares/auth"
+	"github.com/faisalhardin/medilink/internal/library/util/boardid"
 	"github.com/faisalhardin/medilink/internal/server"
 	"github.com/gorilla/sessions"
 	_ "github.com/lib/pq"
@@ -100,6 +101,10 @@ func main() {
 	cfg.Vault = vault.Data
 
 	logSetup.SetupLogging(cfg)
+
+	if _, err := boardid.New(cfg.Vault.JourneyBoard.SqidsAlphabet); err != nil {
+		log.Fatalf("failed to init the board id encoder: %v", err)
+	}
 
 	// Create cancellable context for graceful shutdown
 	ctx, cancel := context.WithCancel(context.Background())

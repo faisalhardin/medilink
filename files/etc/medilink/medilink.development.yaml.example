@@ -30,3 +30,6 @@ auth_session_config:
 
 web_config:
   host: "http://127.0.0.1:5173"
+
+journey_board:
+  max_per_clinic: 3

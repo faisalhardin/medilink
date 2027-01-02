@@ -13,11 +13,12 @@ import (
 )
 
 var (
-	WrapErrMsgPrefix                = "InstitutionUC."
-	WrapMsgInsertInstitution        = WrapErrMsgPrefix + "InsertInstitution"
-	WrapMsgFindInstitutionByParams  = WrapErrMsgPrefix + "FindInstitutionByParams"
-	WrapMsgInserInstitutionProduct  = WrapErrMsgPrefix + "InserInstitutionProduct"
-	WrapMsgUpdateInstitutionProduct = WrapErrMsgPrefix + "UpdateInstitutionProduct"
+	WrapErrMsgPrefix                     = "InstitutionUC."
+	WrapMsgInsertInstitution             = WrapErrMsgPrefix + "InsertInstitution"
+	WrapMsgFindInstitutionByParams       = WrapErrMsgPrefix + "FindInstitutionByParams"
+	WrapMsgInserInstitutionProduct       = WrapErrMsgPrefix + "InserInstitutionProduct"
+	WrapMsgUpdateInstitutionProduct      = WrapErrMsgPrefix + "UpdateInstitutionProduct"
+	WrapMsgUpdateInstitutionProductStock = WrapErrMsgPrefix + "UpdateInstitutionProductStock"
 )
 
 type InstitutionUC struct {

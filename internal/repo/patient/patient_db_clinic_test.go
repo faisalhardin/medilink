@@ -2,6 +2,7 @@ package patient
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"os"
 	"testing"
@@ -38,7 +39,7 @@ func TestGetDtlPatientVisit_TouchpointWithoutJourneyPoint(t *testing.T) {
 	if _, err := eng.Table("mdl_mst_institution").Insert(&inst); err != nil {
 		t.Fatalf("insert clinic: %v", err)
 	}
-	visit := model.TrxPatientVisit{IDMstPatient: 1, IDMstInstitution: inst.ID, IDMstJourneyBoard: 1, ProductCart: []byte("[]")}
+	visit := model.TrxPatientVisit{IDMstPatient: 1, IDMstInstitution: inst.ID, IDMstJourneyBoard: 1, ProductCart: []byte("[]"), VisitSerialNumber: sql.NullInt64{Int64: 1, Valid: true}}
 	if _, err := eng.Table(model.TrxPatientVisitTableName).Insert(&visit); err != nil {
 		t.Fatalf("insert visit: %v", err)
 	}
